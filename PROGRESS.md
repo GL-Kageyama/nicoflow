@@ -13,3 +13,4 @@
 | 2026-12-08 | 0-6 完了。rAF 単一ループ・WS 再接続・固定/ピン・`?bench=1`。Chrome 実機相当で 30 秒例外 0、120 件 p95 0.001ms、透明背景を確認。次: M0 受け入れ |
 | 2026-12-08 | M0 受け入れ完了。36 tests / 36 pass、demo 例外 0、bench pass、5 分相当 pause pass。tag m0。次: M1 Tauri シェル |
 | 2026-12-08 | 1-1 完了。Tauri v2 雛形、960×720 ウィンドウ、仮アイコン。`cargo check` 成功。次: 1-2 config.rs |
+| 2026-12-08 | 1-2 完了。完全設定スキーマ、既定値、`.bak` 退避、未知キー警告、範囲検証、RFC 7386 patch。config 8 tests pass。次: 1-3 AppState |
