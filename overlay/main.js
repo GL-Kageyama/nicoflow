@@ -105,6 +105,7 @@ const S = {
   wsRetry: 0,
   wsTimer: 0,
   statsTimer: 0,
+  controlTimer: 0,
   errors: [],
 };
 
@@ -573,6 +574,19 @@ function sendClientStats() {
   }));
 }
 
+async function pollPauseState() {
+  try {
+    const response = await fetch("/api/status", { cache: "no-store" });
+    if (!response.ok) return;
+    const payload = await response.json();
+    if (typeof payload.paused === "boolean") {
+      setPaused(payload.paused);
+    }
+  } catch {
+    // The WebSocket reconnect loop owns user-visible connection feedback.
+  }
+}
+
 function recordError(error) {
   S.errors.push(String(error?.message || error));
   if (S.errors.length > 50) S.errors.shift();
@@ -682,6 +696,7 @@ async function init() {
     document.body.dataset.demo = "true";
   } else {
     connectWS();
+    S.controlTimer = setInterval(pollPauseState, 1000);
   }
 
   S.statsTimer = setInterval(sendClientStats, 1000);

@@ -51,6 +51,7 @@ struct TestRequest {
 struct StatusResponse {
     status: ConnStatus,
     stats: ServerStats,
+    paused: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -193,6 +194,7 @@ async fn api_status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
     Json(StatusResponse {
         status: state.current_status(),
         stats: state.stats(),
+        paused: state.paused.load(Ordering::Relaxed),
     })
     .into_response()
 }

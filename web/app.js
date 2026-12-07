@@ -195,6 +195,7 @@ async function invoke(command, args = {}) {
       return {
         status: clone(fallback.status),
         stats: clone(fallback.stats),
+        paused: fallback.paused,
       };
     case "set_config": {
       fallback.config = mergeDeep(fallback.config, args.patch ?? {});
@@ -420,6 +421,11 @@ async function refreshStatus() {
     const response = await invoke("get_status");
     renderStatus(response.status);
     renderStats(response.stats);
+    if (typeof response.paused === "boolean" && response.paused !== paused) {
+      paused = response.paused;
+      renderPaused();
+      postPreview({ type: "pause", paused });
+    }
   } catch {
     window.clearInterval(statusTimer);
   }
@@ -629,6 +635,14 @@ async function listenForNativeEvents() {
   });
   await tauriEvents.listen("stats", (event) => {
     renderStats(event.payload);
+  });
+  await tauriEvents.listen("pause", (event) => {
+    paused = Boolean(event.payload);
+    renderPaused();
+    postPreview({ type: "pause", paused });
+  });
+  await tauriEvents.listen("clear", () => {
+    postPreview({ type: "clear" });
   });
 }
 

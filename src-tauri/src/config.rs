@@ -238,16 +238,10 @@ pub enum SuperchatMode {
     Off,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MembershipConfig {
     pub show: bool,
-}
-
-impl Default for MembershipConfig {
-    fn default() -> Self {
-        Self { show: false }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

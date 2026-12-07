@@ -95,9 +95,10 @@ pub struct Membership {
     pub is_gift: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum ConnStatus {
+    #[default]
     Idle,
     Resolving,
     WaitingForStart,
@@ -116,12 +117,6 @@ pub enum ConnStatus {
         message: String,
         hint: Option<String>,
     },
-}
-
-impl Default for ConnStatus {
-    fn default() -> Self {
-        Self::Idle
-    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]

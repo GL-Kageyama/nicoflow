@@ -15,6 +15,7 @@ use crate::state::{
 pub struct StatusSnapshot {
     pub status: ConnStatus,
     pub stats: ServerStats,
+    pub paused: bool,
 }
 
 pub fn snapshot(state: &Arc<AppState>) -> Snapshot {
@@ -38,6 +39,7 @@ pub fn status_snapshot(state: &Arc<AppState>) -> StatusSnapshot {
     StatusSnapshot {
         status: state.current_status(),
         stats: state.stats(),
+        paused: state.paused.load(Ordering::Relaxed),
     }
 }
 
@@ -179,5 +181,6 @@ mod tests {
         let value = serde_json::to_value(status_snapshot(&state)).expect("status");
         assert_eq!(value["status"]["state"], "idle");
         assert_eq!(value["stats"]["droppedChannel"], 0);
+        assert_eq!(value["paused"], false);
     }
 }
