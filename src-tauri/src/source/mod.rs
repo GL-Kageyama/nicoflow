@@ -1,18 +1,102 @@
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use thiserror::Error;
-use tokio::sync::mpsc::Sender;
+use tokio::sync::mpsc::{self, Sender};
 
-use crate::state::Event;
+use crate::pipeline;
+use crate::state::{AppState, ConnStatus, ErrorKind, Event, Session};
 
 pub mod innertube;
+pub mod mock;
 pub mod parse;
 
 #[async_trait]
 pub trait Source: Send + 'static {
     async fn run(&mut self, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<(), SourceError>;
+}
+
+pub fn spawn(state: &Arc<AppState>, source: Box<dyn Source>, video_id: String, url: String) {
+    stop(state);
+    state.hub.send(Event::Clear).ok();
+
+    let (tx, mut rx) = mpsc::channel(1024);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let source_cancel = cancel.clone();
+    let pipeline_state = state.clone();
+    let final_state = state.clone();
+    let final_cancel = cancel.clone();
+
+    let join = tokio::spawn(async move {
+        let source_task = tokio::spawn(async move {
+            let mut source = source;
+            source.run(tx, source_cancel).await
+        });
+
+        while let Some(event) = rx.recv().await {
+            if matches!(event, Event::Status { .. }) {
+                if let Event::Status { state } = event {
+                    pipeline_state.set_status(state);
+                }
+                continue;
+            }
+            if let Some(event) = pipeline::process(event, &pipeline_state) {
+                pipeline_state.counters.sent.fetch_add(1, Ordering::Relaxed);
+                let _ = pipeline_state.hub.send(event);
+            }
+        }
+
+        if final_cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        match source_task.await {
+            Ok(Ok(())) => final_state.set_status(ConnStatus::Ended),
+            Ok(Err(SourceError::Cancelled)) => {}
+            Ok(Err(SourceError::Ended)) => final_state.set_status(ConnStatus::Ended),
+            Ok(Err(error)) => final_state.set_status(innertube::error_status(&error)),
+            Err(error) => final_state.set_status(ConnStatus::Error {
+                kind: ErrorKind::Internal,
+                message: "コメント取得タスクが停止しました。".into(),
+                hint: Some(format!("NicoFlow を再起動してください: {error}")),
+            }),
+        }
+
+        let should_clear = final_state
+            .session
+            .lock()
+            .as_ref()
+            .map(|session| Arc::ptr_eq(&session.cancel, &final_cancel))
+            .unwrap_or(false);
+        if should_clear {
+            final_state.session.lock().take();
+        }
+    });
+
+    *state.session.lock() = Some(Session {
+        cancel,
+        join,
+        video_id,
+        url,
+    });
+}
+
+pub fn stop(state: &Arc<AppState>) {
+    let previous = state.session.lock().take();
+    if let Some(session) = previous {
+        session.cancel.store(true, Ordering::Relaxed);
+        session.join.abort();
+    }
+    state.set_status(ConnStatus::Idle);
+}
+
+pub fn start_mock(state: &Arc<AppState>) {
+    spawn(
+        state,
+        Box::new(mock::Mock::demo()),
+        "mock:demo".into(),
+        "mock://demo".into(),
+    );
 }
 
 #[derive(Debug, Error)]
@@ -79,6 +163,9 @@ impl SourceError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    use crate::config::Config;
 
     #[test]
     fn errors_are_split_into_fatal_and_retryable() {
@@ -86,5 +173,39 @@ mod tests {
         assert!(!SourceError::Parse("bad".into()).is_fatal());
         assert!(!SourceError::Network("offline".into()).is_fatal());
         assert!(!SourceError::Http(503).is_fatal());
+    }
+
+    #[tokio::test]
+    async fn mock_session_reaches_pipeline_and_hub() {
+        let state = AppState::new(Config::default(), 8787);
+        let mut events = state.hub.subscribe();
+        start_mock(&state);
+
+        let mut saw_chat = false;
+        let mut saw_live = false;
+        for _ in 0..8 {
+            let event = tokio::time::timeout(Duration::from_millis(500), events.recv())
+                .await
+                .expect("event timeout")
+                .expect("event");
+            match event {
+                Event::Chat(comment) => {
+                    assert!(comment.id.starts_with("mock:"));
+                    saw_chat = true;
+                }
+                Event::Status {
+                    state: ConnStatus::Live { .. },
+                } => saw_live = true,
+                _ => {}
+            }
+            if saw_chat && saw_live {
+                break;
+            }
+        }
+        assert!(saw_live);
+        assert!(saw_chat);
+        assert!(state.counters.received.load(Ordering::Relaxed) >= 1);
+        stop(&state);
+        assert!(state.session.lock().is_none());
     }
 }

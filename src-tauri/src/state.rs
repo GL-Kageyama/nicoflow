@@ -316,7 +316,7 @@ impl AppState {
     }
 
     pub fn overlay_url(&self, preview: bool) -> String {
-        let suffix = if preview { "&preview=1&demo=1" } else { "" };
+        let suffix = if preview { "&preview=1" } else { "" };
         format!(
             "http://127.0.0.1:{}/overlay?token={}{}",
             self.port, self.token, suffix

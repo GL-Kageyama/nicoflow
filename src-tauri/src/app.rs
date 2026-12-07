@@ -32,6 +32,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             crate::commands::get_snapshot,
             crate::commands::get_status,
+            crate::commands::connect,
+            crate::commands::disconnect,
             crate::commands::set_config,
             crate::commands::send_test,
             crate::commands::clear,

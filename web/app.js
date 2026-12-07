@@ -92,6 +92,7 @@ const elements = {
   sourceUrl: document.querySelector("#source-url"),
   connectButton: document.querySelector("#connect-button"),
   disconnectButton: document.querySelector("#disconnect-button"),
+  mockDemoButton: document.querySelector("#mock-demo-button"),
   warningBanner: document.querySelector("#warning-banner"),
   preview: document.querySelector("#overlay-preview"),
   previewEmpty: document.querySelector("#preview-empty"),
@@ -201,6 +202,14 @@ async function invoke(command, args = {}) {
       fallback.config = mergeDeep(fallback.config, args.patch ?? {});
       return clone(fallback.config);
     }
+    case "connect":
+      fallback.status = { state: "live", since: Date.now() };
+      fallback.stats.received = 60;
+      fallback.stats.sent = 60;
+      return null;
+    case "disconnect":
+      fallback.status = { state: "idle" };
+      return null;
     case "send_test":
       fallback.stats.received += 1;
       fallback.stats.sent += 1;
@@ -551,6 +560,15 @@ async function disconnectSource() {
   }
 }
 
+async function startMockDemo() {
+  try {
+    await invoke("connect", { url: "mock://demo" });
+    showToast("30 秒のデモを開始しました");
+  } catch (error) {
+    showToast(errorText(error), true);
+  }
+}
+
 function bindRange(element, createPatch) {
   element.addEventListener("input", () => {
     queuePatch(createPatch(element.value));
@@ -613,6 +631,7 @@ function bindEvents() {
   elements.copyUrlButton.addEventListener("click", copyManualUrl);
   elements.connectButton.addEventListener("click", connectSource);
   elements.disconnectButton.addEventListener("click", disconnectSource);
+  elements.mockDemoButton.addEventListener("click", startMockDemo);
   elements.sourceUrl.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();

@@ -5,6 +5,7 @@ use serde_json::Value;
 use tauri::State;
 
 use crate::config::{self, Config, FieldError};
+use crate::source;
 use crate::state::{
     now_ms, AppState, Author, ChatComment, ConnStatus, Event, MessageKind, ObsSnapshot, Run,
     ServerStats, Snapshot,
@@ -86,6 +87,23 @@ pub fn test_comment(text: &str) -> Option<ChatComment> {
 #[tauri::command]
 pub async fn get_snapshot(state: State<'_, Arc<AppState>>) -> Result<Snapshot, String> {
     Ok(snapshot(&state))
+}
+
+#[tauri::command]
+pub async fn connect(state: State<'_, Arc<AppState>>, url: String) -> Result<(), String> {
+    let url = url.trim();
+    if url == "mock://demo" {
+        source::start_mock(&state);
+        return Ok(());
+    }
+    Err("YouTube URL の接続は次の状態管理タスクで有効になります".into())
+}
+
+#[tauri::command]
+pub async fn disconnect(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    source::stop(&state);
+    let _ = state.hub.send(Event::Clear);
+    Ok(())
 }
 
 #[tauri::command]

@@ -751,7 +751,7 @@ footer {
 
   .source-row {
     display: grid;
-    grid-template-columns: 1fr auto auto;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
   }
 
   .control-section {
