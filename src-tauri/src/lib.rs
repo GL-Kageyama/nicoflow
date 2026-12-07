@@ -1,4 +1,5 @@
 mod config;
+mod server;
 mod state;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

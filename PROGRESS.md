@@ -15,3 +15,5 @@
 | 2026-12-08 | 1-1 完了。Tauri v2 雛形、960×720 ウィンドウ、仮アイコン。`cargo check` 成功。次: 1-2 config.rs |
 | 2026-12-08 | 1-2 完了。完全設定スキーマ、既定値、`.bak` 退避、未知キー警告、範囲検証、RFC 7386 patch。config 8 tests pass。次: 1-3 AppState |
 | 2026-12-08 | 1-3 実装。AppState、共通イベント型、接続状態、統計、tombstone LRU、session を追加。次: state テスト |
+| 2026-12-08 | 1-3 完了。state 3 tests pass。次: 1-4 server |
+| 2026-12-08 | 1-4 完了。`/overlay`、`/ws`、config/status/test/clear、healthz、token/Origin 検証、hello 再送。Rust 18 pass / 0 fail。次: web GUI |

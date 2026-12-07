@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwap;
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
@@ -171,7 +172,7 @@ impl Counters {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClientStat {
     pub client: String,
@@ -240,10 +241,15 @@ pub struct AppState {
     pub token: String,
     pub last_url: Mutex<String>,
     pub paused: AtomicBool,
+    pub config_path: PathBuf,
 }
 
 impl AppState {
     pub fn new(config: Config, port: u16) -> Arc<Self> {
+        Self::with_config_path(config, port, crate::config::path())
+    }
+
+    pub fn with_config_path(config: Config, port: u16, config_path: PathBuf) -> Arc<Self> {
         let token = config.server.token.clone();
         let last_url = config.source.url.clone();
         let (status, _) = watch::channel(ConnStatus::default());
@@ -261,6 +267,7 @@ impl AppState {
             token,
             last_url: Mutex::new(last_url),
             paused: AtomicBool::new(false),
+            config_path,
         })
     }
 
