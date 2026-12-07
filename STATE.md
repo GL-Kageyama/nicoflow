@@ -1,2 +1,2 @@
-current: M1 / task 1-6
-直近メモ: Tauri IPC とプレビュー postMessage を追加。Rust 21 テスト / JS 36 テストが通過。次: GUI 骨組み。
+current: M1 / task 1-7
+直近メモ: GUI、iframe プレビュー、全設定コントロール、状態 IPC を実装。960×720 / 720×540 で描画確認。次: 単一起動・トレイ・ホットキー。

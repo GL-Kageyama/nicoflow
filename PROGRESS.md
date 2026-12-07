@@ -18,3 +18,4 @@
 | 2026-12-08 | 1-3 完了。state 3 tests pass。次: 1-4 server |
 | 2026-12-08 | 1-4 完了。`/overlay`、`/ws`、config/status/test/clear、healthz、token/Origin 検証、hello 再送。Rust 18 pass / 0 fail。次: web GUI |
 | 2026-12-08 | 1-5/1-6 実装。Tauri IPC、プレビュー URL、設定保存、テスト/クリア/一時停止、iframe postMessage。Rust 21 pass / 0 fail、JS 36 pass / 0 fail。次: GUI 骨組み |
+| 2026-12-08 | 1-5 完了。プレビュー、全設定コントロール、NG 編集、統計、OBS 手動 URL を実装。Chrome 960×720 / 720×540 で例外 0、横 overflow 0。Rust 22 pass / 0 fail。次: トレイ・ホットキー |

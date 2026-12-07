@@ -1,1 +1,670 @@
-document.documentElement.dataset.nicoflow = "ready";
+const DEFAULT_CONFIG = {
+  version: 1,
+  source: {
+    kind: "innertube",
+    url: "",
+    lang: "ja",
+    replayPath: null,
+  },
+  overlay: {
+    durationMs: 6000,
+    baseSizeRatio: 0.042,
+    sizeScale: { small: 0.66, medium: 1, big: 1.6 },
+    lineGap: 0.18,
+    opacity: 1,
+    strokeWidth: 0.05,
+    showAuthor: "none",
+    laneAlign: "top",
+    maxOnScreen: 120,
+    spawnPerSecond: 12,
+    backlogMax: 50,
+    overflowPolicy: "dropOldest",
+    autoShrinkLong: true,
+    topMarginRatio: 0,
+    bottomMarginRatio: 0,
+    palette: "white",
+    customColor: "#ffffff",
+    fontFamily: "M PLUS 1p",
+    fontWeight: 700,
+    letterSpacing: 0,
+  },
+  superchat: { mode: "pin", maxPinMs: 60000, maxPins: 3 },
+  membership: { show: false },
+  commands: {
+    enabled: false,
+    prefix: "/",
+    allow: [
+      "big",
+      "small",
+      "ue",
+      "shita",
+      "naka",
+      "red",
+      "blue",
+      "green",
+      "yellow",
+      "purple",
+      "cyan",
+      "white",
+      "black",
+      "@",
+    ],
+  },
+  filter: {
+    ngWords: [],
+    ngUsers: [],
+    maxLength: 200,
+    sameUserCooldownMs: 0,
+    dropSystemMessages: true,
+  },
+  server: { port: 8787, token: "preview" },
+  obs: { autoSetup: true, sourceName: "NicoFlow" },
+  app: { launchAtLogin: false, autoConnect: true, logComments: false },
+};
+
+const DEFAULT_STATS = {
+  received: 0,
+  filtered: 0,
+  sent: 0,
+  droppedChannel: 0,
+  clients: 0,
+  queueHint: 0,
+  obsClientsOnScreen: 0,
+};
+
+const core = window.__TAURI__?.core;
+const tauriEvents = window.__TAURI__?.event;
+const isTauri = Boolean(core?.invoke);
+const fallback = {
+  config: clone(DEFAULT_CONFIG),
+  status: { state: "idle" },
+  paused: false,
+  stats: clone(DEFAULT_STATS),
+  lastUrl: "",
+  warnings: [],
+  overlayUrl: "../overlay/index.html?preview=1&demo=1",
+  manualUrl: "../overlay/index.html",
+};
+
+const elements = {
+  connectionPill: document.querySelector("#connection-pill"),
+  connectionText: document.querySelector("#connection-text"),
+  sourceUrl: document.querySelector("#source-url"),
+  connectButton: document.querySelector("#connect-button"),
+  disconnectButton: document.querySelector("#disconnect-button"),
+  warningBanner: document.querySelector("#warning-banner"),
+  preview: document.querySelector("#overlay-preview"),
+  previewEmpty: document.querySelector("#preview-empty"),
+  pauseButton: document.querySelector("#pause-button"),
+  testButton: document.querySelector("#test-button"),
+  testForm: document.querySelector("#test-form"),
+  testText: document.querySelector("#test-text"),
+  clearButton: document.querySelector("#clear-button"),
+  duration: document.querySelector("#duration"),
+  durationValue: document.querySelector("#duration-value"),
+  size: document.querySelector("#size"),
+  sizeValue: document.querySelector("#size-value"),
+  density: document.querySelector("#density"),
+  densityValue: document.querySelector("#density-value"),
+  opacity: document.querySelector("#opacity"),
+  opacityValue: document.querySelector("#opacity-value"),
+  fontFamily: document.querySelector("#font-family"),
+  showAuthor: document.querySelector("#show-author"),
+  stroke: document.querySelector("#stroke"),
+  strokeValue: document.querySelector("#stroke-value"),
+  laneAlign: document.querySelector("#lane-align"),
+  palette: document.querySelector("#palette"),
+  customColor: document.querySelector("#custom-color"),
+  customColorValue: document.querySelector("#custom-color-value"),
+  superchatMode: document.querySelector("#superchat-mode"),
+  membershipShow: document.querySelector("#membership-show"),
+  commandsEnabled: document.querySelector("#commands-enabled"),
+  cooldown: document.querySelector("#cooldown"),
+  cooldownValue: document.querySelector("#cooldown-value"),
+  ngWords: document.querySelector("#ng-words"),
+  ngUsers: document.querySelector("#ng-users"),
+  ngCount: document.querySelector("#ng-count"),
+  saveNgButton: document.querySelector("#save-ng-button"),
+  obsMessage: document.querySelector("#obs-message"),
+  obsSetupButton: document.querySelector("#obs-setup-button"),
+  manualUrl: document.querySelector("#manual-overlay-url"),
+  copyUrlButton: document.querySelector("#copy-url-button"),
+  saveState: document.querySelector("#save-state"),
+  toast: document.querySelector("#toast"),
+  metricReceived: document.querySelector("#metric-received"),
+  metricSent: document.querySelector("#metric-sent"),
+  metricFiltered: document.querySelector("#metric-filtered"),
+  metricDropped: document.querySelector("#metric-dropped"),
+  metricOnScreen: document.querySelector("#metric-on-screen"),
+};
+
+let config = clone(DEFAULT_CONFIG);
+let paused = false;
+let pendingPatch = {};
+let patchTimer = 0;
+let patchRevision = 0;
+let toastTimer = 0;
+let statusTimer = 0;
+let manualUrl = fallback.manualUrl;
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function mergeDeep(base, patch) {
+  const result = clone(base);
+  for (const [key, value] of Object.entries(patch ?? {})) {
+    if (isObject(value) && isObject(result[key])) {
+      result[key] = mergeDeep(result[key], value);
+    } else {
+      result[key] = clone(value);
+    }
+  }
+  return result;
+}
+
+function fallbackSnapshot() {
+  return {
+    config: clone(fallback.config),
+    status: clone(fallback.status),
+    obs: {
+      state: "disconnected",
+      sourceName: fallback.config.obs.sourceName,
+      message: "OBS との接続は M3 で有効になります",
+    },
+    lastUrl: fallback.lastUrl,
+    paused: fallback.paused,
+    overlayUrl: fallback.overlayUrl,
+    warnings: clone(fallback.warnings),
+  };
+}
+
+async function invoke(command, args = {}) {
+  if (isTauri) {
+    return core.invoke(command, args);
+  }
+
+  switch (command) {
+    case "get_snapshot":
+      return fallbackSnapshot();
+    case "get_status":
+      return {
+        status: clone(fallback.status),
+        stats: clone(fallback.stats),
+      };
+    case "set_config": {
+      fallback.config = mergeDeep(fallback.config, args.patch ?? {});
+      return clone(fallback.config);
+    }
+    case "send_test":
+      fallback.stats.received += 1;
+      fallback.stats.sent += 1;
+      return null;
+    case "clear":
+      return null;
+    case "set_paused":
+      fallback.paused = Boolean(args.paused);
+      return null;
+    case "obs_manual_url":
+      return fallback.manualUrl;
+    default:
+      throw new Error(`${command} は現在の段階では利用できません`);
+  }
+}
+
+function showToast(message, isError = false) {
+  window.clearTimeout(toastTimer);
+  elements.toast.textContent = message;
+  elements.toast.style.background = isError ? "#9d3024" : "#26323c";
+  elements.toast.hidden = false;
+  toastTimer = window.setTimeout(() => {
+    elements.toast.hidden = true;
+  }, 3600);
+}
+
+function errorText(error) {
+  if (typeof error === "string") return error;
+  if (Array.isArray(error)) {
+    return error
+      .map((item) => `${item.path ?? "設定"}: ${item.message ?? item}`)
+      .join("\n");
+  }
+  if (error?.message) return error.message;
+  if (error?.error) return error.error;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return "処理に失敗しました";
+  }
+}
+
+function formatNumber(value) {
+  return new Intl.NumberFormat("ja-JP").format(Number(value) || 0);
+}
+
+function updateRangeLabels() {
+  const overlay = config.overlay;
+  elements.durationValue.textContent = `${(overlay.durationMs / 1000).toFixed(1)} 秒`;
+  elements.sizeValue.textContent = `${Number(overlay.sizeScale.medium).toFixed(2)}×`;
+  elements.densityValue.textContent = `${Math.round(overlay.spawnPerSecond)} 件/秒`;
+  elements.opacityValue.textContent = `${Math.round(overlay.opacity * 100)}%`;
+  elements.strokeValue.textContent = `${Math.round(overlay.strokeWidth * 100)}%`;
+  elements.cooldownValue.textContent = `${Math.round(
+    config.filter.sameUserCooldownMs / 1000,
+  )} 秒`;
+  elements.customColorValue.textContent = overlay.customColor;
+  elements.customColor.disabled = overlay.palette !== "custom";
+}
+
+function setControlValues(next) {
+  config = clone(next);
+  const overlay = config.overlay;
+  elements.sourceUrl.value = config.source.url ?? "";
+  elements.duration.value = String(overlay.durationMs);
+  elements.size.value = String(overlay.sizeScale.medium);
+  elements.density.value = String(overlay.spawnPerSecond);
+  elements.opacity.value = String(Math.round(overlay.opacity * 100));
+  elements.fontFamily.value = normalizeFont(overlay.fontFamily);
+  elements.showAuthor.value = overlay.showAuthor;
+  elements.stroke.value = String(overlay.strokeWidth);
+  elements.laneAlign.value = overlay.laneAlign;
+  elements.palette.value = overlay.palette;
+  elements.customColor.value = /^#[0-9a-f]{6}$/i.test(overlay.customColor)
+    ? overlay.customColor
+    : "#ffffff";
+  elements.superchatMode.value = config.superchat.mode;
+  elements.membershipShow.checked = Boolean(config.membership.show);
+  elements.commandsEnabled.checked = Boolean(config.commands.enabled);
+  elements.cooldown.value = String(config.filter.sameUserCooldownMs);
+  elements.ngWords.value = config.filter.ngWords.join("\n");
+  elements.ngUsers.value = config.filter.ngUsers.join("\n");
+  elements.ngCount.textContent = `${
+    config.filter.ngWords.length + config.filter.ngUsers.length
+  } 件`;
+  elements.customColor.disabled = overlay.palette !== "custom";
+  elements.saveNgButton.disabled = false;
+  updateRangeLabels();
+}
+
+function normalizeFont(fontFamily) {
+  const value = String(fontFamily ?? "").replace(/^"|"$/g, "");
+  const options = [...elements.fontFamily.options].map((option) => option.value);
+  return options.includes(value) ? value : "M PLUS 1p";
+}
+
+function statusPresentation(status) {
+  const state = status?.state ?? "idle";
+  switch (state) {
+    case "live":
+      return { state: "live", text: "コメント受信中" };
+    case "resolving":
+      return { state: "busy", text: "配信を確認中" };
+    case "waitingForStart":
+      return { state: "busy", text: "配信開始待ち" };
+    case "connecting":
+      return { state: "busy", text: "接続中" };
+    case "reconnecting":
+      return {
+        state: "busy",
+        text: `再接続中 ${status.attempt ?? ""}`.trim(),
+      };
+    case "ended":
+      return { state: "idle", text: "配信終了" };
+    case "error":
+      return { state: "error", text: status.message || "エラー" };
+    default:
+      return { state: "idle", text: "待機中" };
+  }
+}
+
+function renderStatus(status) {
+  const presentation = statusPresentation(status);
+  elements.connectionPill.dataset.state = presentation.state;
+  elements.connectionText.textContent = presentation.text;
+  elements.connectionPill.title =
+    status?.hint || (status?.message ?? presentation.text);
+}
+
+function renderStats(stats) {
+  const value = stats ?? DEFAULT_STATS;
+  elements.metricReceived.textContent = formatNumber(value.received);
+  elements.metricSent.textContent = formatNumber(value.sent);
+  elements.metricFiltered.textContent = formatNumber(value.filtered);
+  elements.metricDropped.textContent = formatNumber(
+    (value.droppedChannel ?? 0) + (value.droppedLocal ?? 0),
+  );
+  elements.metricOnScreen.textContent = formatNumber(value.obsClientsOnScreen);
+}
+
+function renderSnapshot(snapshot) {
+  setControlValues(snapshot.config);
+  paused = Boolean(snapshot.paused);
+  renderPaused();
+  renderStatus(snapshot.status);
+  renderStats(DEFAULT_STATS);
+  elements.sourceUrl.value = snapshot.lastUrl || snapshot.config.source.url || "";
+
+  if (snapshot.warnings?.length) {
+    elements.warningBanner.textContent = snapshot.warnings.join("\n");
+    elements.warningBanner.hidden = false;
+  } else {
+    elements.warningBanner.hidden = true;
+  }
+
+  if (snapshot.overlayUrl) {
+    elements.preview.src = snapshot.overlayUrl;
+  }
+
+  const obsMessage =
+    snapshot.obs?.message ||
+    (snapshot.obs?.state === "ready"
+      ? `ソース: ${snapshot.obs.sourceName}`
+      : "OBS が見つかりません");
+  elements.obsMessage.textContent = obsMessage;
+  elements.obsSetupButton.disabled = snapshot.obs?.state === "ready";
+}
+
+function renderPaused() {
+  elements.pauseButton.textContent = paused ? "再開" : "一時停止";
+  elements.pauseButton.setAttribute("aria-pressed", String(paused));
+}
+
+function postPreview(message) {
+  const target = elements.preview.contentWindow;
+  if (target) target.postMessage(message, "*");
+}
+
+function postConfig() {
+  postPreview({ type: "config", config });
+  postPreview({ type: "pause", paused });
+}
+
+function queuePatch(patch) {
+  pendingPatch = mergeDeep(pendingPatch, patch);
+  config = mergeDeep(config, patch);
+  updateRangeLabels();
+  postConfig();
+  elements.saveState.textContent = "保存中";
+  window.clearTimeout(patchTimer);
+  patchTimer = window.setTimeout(flushPatch, 160);
+}
+
+async function flushPatch() {
+  const patch = pendingPatch;
+  if (!Object.keys(patch).length) return;
+  const revision = ++patchRevision;
+  pendingPatch = {};
+  try {
+    const saved = await invoke("set_config", { patch });
+    if (revision === patchRevision) {
+      config = clone(saved);
+      updateRangeLabels();
+      postConfig();
+      elements.saveState.textContent = "保存しました";
+    }
+  } catch (error) {
+    elements.saveState.textContent = "保存できませんでした";
+    showToast(errorText(error), true);
+    const snapshot = await invoke("get_snapshot");
+    setControlValues(snapshot.config);
+    postConfig();
+  }
+}
+
+async function refreshStatus() {
+  try {
+    const response = await invoke("get_status");
+    renderStatus(response.status);
+    renderStats(response.stats);
+  } catch {
+    window.clearInterval(statusTimer);
+  }
+}
+
+async function copyManualUrl() {
+  try {
+    await navigator.clipboard.writeText(manualUrl);
+  } catch {
+    elements.manualUrl.focus();
+    elements.manualUrl.select();
+    document.execCommand("copy");
+  }
+  showToast("OBS 用 URL をコピーしました");
+}
+
+function parseList(text) {
+  const result = [];
+  const seen = new Set();
+  for (const line of text.split(/\r?\n/)) {
+    const value = line.trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    result.push(value);
+    if (result.length >= 500) break;
+  }
+  return result;
+}
+
+async function saveNgSettings() {
+  const ngWords = parseList(elements.ngWords.value);
+  const ngUsers = parseList(elements.ngUsers.value);
+  elements.ngWords.value = ngWords.join("\n");
+  elements.ngUsers.value = ngUsers.join("\n");
+  queuePatch({ filter: { ngWords, ngUsers } });
+  elements.ngCount.textContent = `${ngWords.length + ngUsers.length} 件`;
+  await flushPatch();
+  showToast("NG 設定を保存しました");
+}
+
+async function togglePause() {
+  const next = !paused;
+  try {
+    await invoke("set_paused", { paused: next });
+    paused = next;
+    renderPaused();
+    postPreview({ type: "pause", paused });
+  } catch (error) {
+    showToast(errorText(error), true);
+  }
+}
+
+async function sendTestComment(event) {
+  event.preventDefault();
+  const text = elements.testText.value.trim();
+  if (!text) {
+    elements.testText.focus();
+    return;
+  }
+  try {
+    await invoke("send_test", { text });
+    if (!isTauri) {
+      postPreview({
+        type: "chat",
+        comment: {
+          id: `test:${Date.now()}`,
+          receivedAt: Date.now(),
+          author: {
+            id: "test:local",
+            name: "テスト",
+            nameColor: null,
+            isOwner: false,
+            isModerator: false,
+            isMember: false,
+            memberMonths: null,
+          },
+          runs: [{ type: "text", text }],
+          text,
+          superchat: null,
+          membership: null,
+          kind: "text",
+        },
+      });
+      renderStats(fallback.stats);
+    }
+    elements.testForm.hidden = true;
+  } catch (error) {
+    showToast(errorText(error), true);
+  }
+}
+
+async function clearOverlay() {
+  try {
+    await invoke("clear");
+    postPreview({ type: "clear" });
+    showToast("表示中のコメントを消去しました");
+  } catch (error) {
+    showToast(errorText(error), true);
+  }
+}
+
+async function connectSource() {
+  const url = elements.sourceUrl.value.trim();
+  if (!url) {
+    elements.sourceUrl.focus();
+    showToast("配信 URL を入力してください", true);
+    return;
+  }
+  try {
+    await invoke("connect", { url });
+    showToast("コメント取得を開始しました");
+  } catch (error) {
+    showToast(errorText(error), true);
+  }
+}
+
+async function disconnectSource() {
+  try {
+    await invoke("disconnect");
+    showToast("コメント取得を停止しました");
+  } catch (error) {
+    showToast(errorText(error), true);
+  }
+}
+
+function bindRange(element, createPatch) {
+  element.addEventListener("input", () => {
+    queuePatch(createPatch(element.value));
+  });
+}
+
+function bindEvents() {
+  bindRange(elements.duration, (value) => ({
+    overlay: { durationMs: Number(value) },
+  }));
+  bindRange(elements.size, (value) => ({
+    overlay: { sizeScale: { medium: Number(value) } },
+  }));
+  bindRange(elements.density, (value) => ({
+    overlay: { spawnPerSecond: Number(value) },
+  }));
+  bindRange(elements.opacity, (value) => ({
+    overlay: { opacity: Number(value) / 100 },
+  }));
+  bindRange(elements.stroke, (value) => ({
+    overlay: { strokeWidth: Number(value) },
+  }));
+  bindRange(elements.cooldown, (value) => ({
+    filter: { sameUserCooldownMs: Number(value) },
+  }));
+
+  elements.fontFamily.addEventListener("change", () => {
+    queuePatch({ overlay: { fontFamily: elements.fontFamily.value } });
+  });
+  elements.showAuthor.addEventListener("change", () => {
+    queuePatch({ overlay: { showAuthor: elements.showAuthor.value } });
+  });
+  elements.laneAlign.addEventListener("change", () => {
+    queuePatch({ overlay: { laneAlign: elements.laneAlign.value } });
+  });
+  elements.palette.addEventListener("change", () => {
+    queuePatch({ overlay: { palette: elements.palette.value } });
+  });
+  elements.customColor.addEventListener("input", () => {
+    queuePatch({ overlay: { customColor: elements.customColor.value } });
+  });
+  elements.superchatMode.addEventListener("change", () => {
+    queuePatch({ superchat: { mode: elements.superchatMode.value } });
+  });
+  elements.membershipShow.addEventListener("change", () => {
+    queuePatch({ membership: { show: elements.membershipShow.checked } });
+  });
+  elements.commandsEnabled.addEventListener("change", () => {
+    queuePatch({ commands: { enabled: elements.commandsEnabled.checked } });
+  });
+
+  elements.pauseButton.addEventListener("click", togglePause);
+  elements.testButton.addEventListener("click", () => {
+    elements.testForm.hidden = !elements.testForm.hidden;
+    if (!elements.testForm.hidden) elements.testText.focus();
+  });
+  elements.testForm.addEventListener("submit", sendTestComment);
+  elements.clearButton.addEventListener("click", clearOverlay);
+  elements.saveNgButton.addEventListener("click", saveNgSettings);
+  elements.copyUrlButton.addEventListener("click", copyManualUrl);
+  elements.connectButton.addEventListener("click", connectSource);
+  elements.disconnectButton.addEventListener("click", disconnectSource);
+  elements.sourceUrl.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      connectSource();
+    }
+  });
+  elements.preview.addEventListener("load", () => {
+    elements.previewEmpty.hidden = true;
+    postConfig();
+  });
+  elements.preview.addEventListener("error", () => {
+    elements.previewEmpty.hidden = false;
+  });
+}
+
+async function listenForNativeEvents() {
+  if (!tauriEvents?.listen) return;
+  await tauriEvents.listen("status", (event) => {
+    renderStatus(event.payload);
+  });
+  await tauriEvents.listen("stats", (event) => {
+    renderStats(event.payload);
+  });
+}
+
+async function init() {
+  bindEvents();
+  try {
+    const snapshot = await invoke("get_snapshot");
+    renderSnapshot(snapshot);
+    if (!snapshot.overlayUrl) {
+      elements.previewEmpty.hidden = false;
+    }
+  } catch (error) {
+    elements.previewEmpty.hidden = false;
+    showToast(errorText(error), true);
+  }
+
+  try {
+    manualUrl = await invoke("obs_manual_url");
+  } catch {
+    manualUrl = fallback.manualUrl;
+  }
+  elements.manualUrl.value = manualUrl;
+
+  await refreshStatus();
+  statusTimer = window.setInterval(refreshStatus, 1500);
+  listenForNativeEvents().catch(() => {});
+  document.documentElement.dataset.nicoflow = "ready";
+}
+
+window.__nicoflowGui = {
+  getConfig: () => clone(config),
+  getPaused: () => paused,
+  postConfig,
+};
+
+init().catch((error) => {
+  elements.previewEmpty.hidden = false;
+  showToast(errorText(error), true);
+});

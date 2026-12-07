@@ -7,10 +7,262 @@
     <link rel="stylesheet" href="./style.css">
   </head>
   <body>
-    <main class="app-shell">
-      <h1>NicoFlow</h1>
-      <p>NicoFlow を起動しています。</p>
-    </main>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">N</span>
+          <div>
+            <h1>NicoFlow</h1>
+            <p>コメントを配信画面へ</p>
+          </div>
+        </div>
+        <div id="connection-pill" class="status-pill" data-state="idle">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="connection-text">待機中</span>
+        </div>
+      </header>
+
+      <main>
+        <section class="source-band" aria-labelledby="source-heading">
+          <div class="section-heading compact-heading">
+            <div>
+              <h2 id="source-heading">配信URL</h2>
+              <p>YouTube Live の URL を貼り付けます。</p>
+            </div>
+          </div>
+          <div class="source-row">
+            <label class="sr-only" for="source-url">YouTube Live の URL</label>
+            <input
+              id="source-url"
+              type="url"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="https://www.youtube.com/live/..."
+            >
+            <button id="connect-button" class="button primary" type="button">開始</button>
+            <button id="disconnect-button" class="button quiet" type="button">停止</button>
+          </div>
+          <div id="warning-banner" class="notice" hidden></div>
+        </section>
+
+        <div class="workspace">
+          <section class="preview-section" aria-labelledby="preview-heading">
+            <div class="section-heading">
+              <div>
+                <h2 id="preview-heading">プレビュー</h2>
+                <p>OBS と同じ描画コードを使用します。</p>
+              </div>
+              <span class="key-hint">Ctrl/Cmd + Shift + P</span>
+            </div>
+            <div class="preview-frame">
+              <iframe
+                id="overlay-preview"
+                title="NicoFlow コメントプレビュー"
+                allow="autoplay"
+              ></iframe>
+              <div id="preview-empty" class="preview-empty" hidden>
+                <strong>プレビューを読み込めませんでした</strong>
+                <span>設定を確認してアプリを再起動してください。</span>
+              </div>
+            </div>
+            <dl class="metrics">
+              <div>
+                <dt>受信</dt>
+                <dd id="metric-received">0</dd>
+              </div>
+              <div>
+                <dt>送信</dt>
+                <dd id="metric-sent">0</dd>
+              </div>
+              <div>
+                <dt>フィルタ</dt>
+                <dd id="metric-filtered">0</dd>
+              </div>
+              <div>
+                <dt>ドロップ</dt>
+                <dd id="metric-dropped">0</dd>
+              </div>
+              <div>
+                <dt>OBS 表示</dt>
+                <dd id="metric-on-screen">0</dd>
+              </div>
+            </dl>
+          </section>
+
+          <aside class="control-section" aria-labelledby="controls-heading">
+            <div class="section-heading">
+              <div>
+                <h2 id="controls-heading">流し方</h2>
+                <p>変更はすぐにプレビューへ反映されます。</p>
+              </div>
+            </div>
+
+            <div class="action-row">
+              <button id="pause-button" class="button primary full" type="button">一時停止</button>
+              <button id="test-button" class="button quiet" type="button">テスト</button>
+              <button id="clear-button" class="button quiet" type="button">クリア</button>
+            </div>
+
+            <form id="test-form" class="test-form" hidden>
+              <label for="test-text">テストコメント</label>
+              <div class="inline-field">
+                <input id="test-text" maxlength="200" value="ここが見やすいか確認します">
+                <button class="button primary" type="submit">送信</button>
+              </div>
+            </form>
+
+            <div class="range-stack">
+              <label class="range-control" for="duration">
+                <span>速さ</span>
+                <output id="duration-value" for="duration">6.0 秒</output>
+                <input id="duration" type="range" min="3000" max="12000" step="250" value="6000">
+              </label>
+              <label class="range-control" for="size">
+                <span>大きさ</span>
+                <output id="size-value" for="size">1.00×</output>
+                <input id="size" type="range" min="0.6" max="1.8" step="0.05" value="1">
+              </label>
+              <label class="range-control" for="density">
+                <span>密度</span>
+                <output id="density-value" for="density">12 件/秒</output>
+                <input id="density" type="range" min="2" max="30" step="1" value="12">
+              </label>
+              <label class="range-control" for="opacity">
+                <span>不透明度</span>
+                <output id="opacity-value" for="opacity">100%</output>
+                <input id="opacity" type="range" min="20" max="100" step="1" value="100">
+              </label>
+            </div>
+          </aside>
+        </div>
+
+        <details class="settings-panel" open>
+          <summary>
+            <span>見た目と内容</span>
+            <span class="summary-note">詳細設定</span>
+          </summary>
+          <div class="settings-grid">
+            <fieldset>
+              <legend>文字</legend>
+              <label class="field" for="font-family">
+                <span>フォント</span>
+                <select id="font-family">
+                  <option value="M PLUS 1p">M PLUS 1p</option>
+                  <option value="Hiragino Sans">ヒラギノ</option>
+                  <option value="Yu Gothic">游ゴシック</option>
+                  <option value="Noto Sans JP">Noto Sans JP</option>
+                </select>
+              </label>
+              <label class="field" for="show-author">
+                <span>作者名</span>
+                <select id="show-author">
+                  <option value="none">非表示</option>
+                  <option value="inline">行内</option>
+                  <option value="prefix">前置</option>
+                </select>
+              </label>
+              <label class="range-control compact" for="stroke">
+                <span>縁取り</span>
+                <output id="stroke-value" for="stroke">5%</output>
+                <input id="stroke" type="range" min="0" max="0.12" step="0.005" value="0.05">
+              </label>
+            </fieldset>
+
+            <fieldset>
+              <legend>配置と色</legend>
+              <label class="field" for="lane-align">
+                <span>レーン</span>
+                <select id="lane-align">
+                  <option value="top">上寄せ</option>
+                  <option value="center">中央</option>
+                  <option value="bottom">下寄せ</option>
+                </select>
+              </label>
+              <label class="field" for="palette">
+                <span>色</span>
+                <select id="palette">
+                  <option value="white">白</option>
+                  <option value="nico">ニコ生パレット</option>
+                  <option value="custom">単色</option>
+                </select>
+              </label>
+              <label class="field color-field" for="custom-color">
+                <span>単色指定</span>
+                <span class="color-control">
+                  <input id="custom-color" type="color" value="#ffffff">
+                  <output id="custom-color-value" for="custom-color">#ffffff</output>
+                </span>
+              </label>
+            </fieldset>
+
+            <fieldset>
+              <legend>コンテンツ</legend>
+              <label class="field" for="superchat-mode">
+                <span>スーパーチャット</span>
+                <select id="superchat-mode">
+                  <option value="pin">固定カード</option>
+                  <option value="scroll">流す</option>
+                  <option value="off">表示しない</option>
+                </select>
+              </label>
+              <label class="toggle-field">
+                <span>メンバー通知を表示</span>
+                <input id="membership-show" type="checkbox" role="switch">
+              </label>
+              <label class="toggle-field">
+                <span>コマンドを解釈</span>
+                <input id="commands-enabled" type="checkbox" role="switch">
+              </label>
+              <label class="range-control compact" for="cooldown">
+                <span>連投抑制</span>
+                <output id="cooldown-value" for="cooldown">0 秒</output>
+                <input id="cooldown" type="range" min="0" max="60000" step="1000" value="0">
+              </label>
+            </fieldset>
+
+            <fieldset class="ng-fieldset">
+              <legend>NG 設定</legend>
+              <label class="field textarea-field" for="ng-words">
+                <span>NG ワード</span>
+                <textarea id="ng-words" rows="3" placeholder="1 行に 1 件"></textarea>
+              </label>
+              <label class="field textarea-field" for="ng-users">
+                <span>NG ユーザー</span>
+                <textarea id="ng-users" rows="3" placeholder="作者 ID を 1 行に 1 件"></textarea>
+              </label>
+              <div class="settings-actions">
+                <span id="ng-count" class="field-note">0 件</span>
+                <button id="save-ng-button" class="button quiet" type="button">NG 設定を保存</button>
+              </div>
+            </fieldset>
+          </div>
+        </details>
+
+        <section class="obs-section" aria-labelledby="obs-heading">
+          <div class="section-heading compact-heading">
+            <div>
+              <h2 id="obs-heading">OBS 連携</h2>
+              <p id="obs-message">OBS の自動設定を確認しています。</p>
+            </div>
+            <button id="obs-setup-button" class="button quiet" type="button" disabled>OBS に追加</button>
+          </div>
+          <div class="manual-url">
+            <label for="manual-overlay-url">手動設定用 URL</label>
+            <div class="inline-field">
+              <input id="manual-overlay-url" readonly>
+              <button id="copy-url-button" class="button quiet" type="button">コピー</button>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer>
+        <span>NicoFlow 0.1.0</span>
+        <span id="save-state">設定は自動保存されます</span>
+      </footer>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <script type="module" src="./app.js"></script>
   </body>
 </html>

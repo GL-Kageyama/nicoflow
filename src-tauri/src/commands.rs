@@ -6,8 +6,16 @@ use tauri::State;
 
 use crate::config::{self, Config, FieldError};
 use crate::state::{
-    now_ms, AppState, Author, ChatComment, Event, MessageKind, ObsSnapshot, Run, Snapshot,
+    now_ms, AppState, Author, ChatComment, ConnStatus, Event, MessageKind, ObsSnapshot, Run,
+    ServerStats, Snapshot,
 };
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusSnapshot {
+    pub status: ConnStatus,
+    pub stats: ServerStats,
+}
 
 pub fn snapshot(state: &Arc<AppState>) -> Snapshot {
     let config = state.config();
@@ -23,6 +31,13 @@ pub fn snapshot(state: &Arc<AppState>) -> Snapshot {
         paused: state.paused.load(Ordering::Relaxed),
         overlay_url: state.overlay_url(true),
         warnings: state.startup_warnings.lock().clone(),
+    }
+}
+
+pub fn status_snapshot(state: &Arc<AppState>) -> StatusSnapshot {
+    StatusSnapshot {
+        status: state.current_status(),
+        stats: state.stats(),
     }
 }
 
@@ -69,6 +84,11 @@ pub fn test_comment(text: &str) -> Option<ChatComment> {
 #[tauri::command]
 pub async fn get_snapshot(state: State<'_, Arc<AppState>>) -> Result<Snapshot, String> {
     Ok(snapshot(&state))
+}
+
+#[tauri::command]
+pub async fn get_status(state: State<'_, Arc<AppState>>) -> Result<StatusSnapshot, String> {
+    Ok(status_snapshot(&state))
 }
 
 #[tauri::command]
@@ -151,5 +171,13 @@ mod tests {
         let snapshot = snapshot(&state);
         assert!(snapshot.overlay_url.contains("preview=1"));
         assert_eq!(snapshot.warnings, ["warning"]);
+    }
+
+    #[test]
+    fn status_snapshot_uses_camel_case_contract() {
+        let (state, _path) = temp_state();
+        let value = serde_json::to_value(status_snapshot(&state)).expect("status");
+        assert_eq!(value["status"]["state"], "idle");
+        assert_eq!(value["stats"]["droppedChannel"], 0);
     }
 }
