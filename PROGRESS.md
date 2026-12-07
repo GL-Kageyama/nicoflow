@@ -11,3 +11,4 @@
 | 2026-12-08 | コマンド解釈を追加。`node --test overlay/` は 32 pass / 0 fail。次: mock / main |
 | 2026-12-08 | 0-7 mock 完了。30 秒・60 件・スパチャ 3 件。`node --test overlay/` は 36 pass / 0 fail。次: main.js |
 | 2026-12-08 | 0-6 完了。rAF 単一ループ・WS 再接続・固定/ピン・`?bench=1`。Chrome 実機相当で 30 秒例外 0、120 件 p95 0.001ms、透明背景を確認。次: M0 受け入れ |
+| 2026-12-08 | M0 受け入れ完了。36 tests / 36 pass、demo 例外 0、bench pass、5 分相当 pause pass。tag m0。次: M1 Tauri シェル |
