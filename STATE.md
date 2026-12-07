@@ -1,2 +1,2 @@
-current: M3 / task 3-2
-直近メモ: 3-1 完了。`ObsTransport` 境界と実 `obws` adapter、インメモリ収束テストを追加。作成 / URL 差分 / 未配置 / 2 回目 no-op が緑。次: websocket 設定検出。
+current: M3 / task 3-3
+直近メモ: 3-2 完了。macOS / Windows / Linux の obs-websocket 設定から enabled / port / password を検出し、認証不足・破損を安全に分類。パスワードは log / Debug に出さない。次: GUI 自動設定 IPC と手動フォールバック。

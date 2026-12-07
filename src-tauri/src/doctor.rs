@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,6 +5,7 @@ use reqwest::{Client, StatusCode};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::output::obs as obs_output;
 use crate::source::extract_video_id_candidate;
 use crate::source::innertube::USER_AGENT;
 use crate::source::parse::{
@@ -317,7 +317,7 @@ fn font_placeholder() -> Check {
 }
 
 fn check_obs() -> Check {
-    let Some(path) = obs_config_path() else {
+    let Some(path) = obs_output::config_path() else {
         return Check::fail(
             "obs",
             "OBS 接続 / シーン取得",
@@ -333,34 +333,22 @@ fn check_obs() -> Check {
             Some(action("obs-help", "OBS の準備")),
         );
     }
-    Check::fail(
-        "obs",
-        "OBS 接続 / シーン取得",
-        "設定は見つかりました。OBS のシーン確認は M3 の自動連携で有効になります。",
-        Some(action("obs-help", "OBS の準備")),
-    )
-}
-
-fn obs_config_path() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    {
-        std::env::var_os("HOME").map(|home| {
-            PathBuf::from(home).join(
-                "Library/Application Support/obs-studio/plugin_config/obs-websocket/config.json",
-            )
-        })
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("APPDATA").map(|appdata| {
-            PathBuf::from(appdata).join("obs-studio/plugin_config/obs-websocket/config.json")
-        })
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        std::env::var_os("HOME").map(|home| {
-            PathBuf::from(home).join(".config/obs-studio/plugin_config/obs-websocket/config.json")
-        })
+    match obs_output::detect_credentials_from(&path) {
+        Ok(credentials) => Check::fail(
+            "obs",
+            "OBS 接続 / シーン取得",
+            format!(
+                "OBS websocket 設定を検出しました（127.0.0.1:{}）。「OBS に追加」で接続を確認します。",
+                credentials.port
+            ),
+            Some(action("obs-help", "OBS の準備")),
+        ),
+        Err(error) => Check::fail(
+            "obs",
+            "OBS 接続 / シーン取得",
+            error.reason(),
+            Some(action("obs-help", "OBS の準備")),
+        ),
     }
 }
 
