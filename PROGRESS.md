@@ -20,3 +20,5 @@
 | 2026-12-08 | 1-5/1-6 実装。Tauri IPC、プレビュー URL、設定保存、テスト/クリア/一時停止、iframe postMessage。Rust 21 pass / 0 fail、JS 36 pass / 0 fail。次: GUI 骨組み |
 | 2026-12-08 | 1-5 完了。プレビュー、全設定コントロール、NG 編集、統計、OBS 手動 URL を実装。Chrome 960×720 / 720×540 で例外 0、横 overflow 0。Rust 22 pass / 0 fail。次: トレイ・ホットキー |
 | 2026-12-08 | 1-7 完了。単一起動・トレイ・`Ctrl/Cmd+Shift+P`・閉じる時トレイ格納を実装。実アプリで二重起動収束、healthz、設定再起動復元を確認。fmt / clippy -D warnings / Rust 22 / JS 36 が緑。次: debug bundle |
+| 2026-12-08 | M1 受け入れ完了。`cargo tauri build --debug` で `.app` 41MB / `.dmg` 8.96MB を生成。tag m1。次: M2 parser |
+| 2026-12-08 | 2-1 完了。HTML/JSON 抽出、通常/スパチャ/メンバー/絵文字、削除 2 種、継続トークンを実装。fixture 8 pass / 0 fail、clippy clean。次: Innertube |

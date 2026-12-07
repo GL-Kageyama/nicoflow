@@ -1,0 +1,80 @@
+{
+  "continuationContents": {
+    "liveChatContinuation": {
+      "actions": [
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatPaidMessageRenderer": {
+                "id": "paid-1",
+                "authorExternalChannelId": "UC-paid-1",
+                "authorName": {
+                  "simpleText": "青"
+                },
+                "purchaseAmountText": {
+                  "simpleText": "¥100"
+                },
+                "bodyBackgroundColor": 4279592384,
+                "message": {
+                  "runs": [
+                    {
+                      "text": "応援しています"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatPaidMessageRenderer": {
+                "id": "paid-2",
+                "authorExternalChannelId": "UC-paid-2",
+                "authorName": {
+                  "simpleText": "緑"
+                },
+                "purchaseAmountText": {
+                  "simpleText": "¥1,000"
+                },
+                "bodyBackgroundColor": 4278241363,
+                "message": {
+                  "runs": [
+                    {
+                      "text": "がんばって"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatPaidMessageRenderer": {
+                "id": "paid-3",
+                "authorExternalChannelId": "UC-paid-3",
+                "authorName": {
+                  "simpleText": "赤"
+                },
+                "purchaseAmountText": {
+                  "simpleText": "¥50,000"
+                },
+                "bodyBackgroundColor": 4293271831,
+                "message": {
+                  "runs": [
+                    {
+                      "text": "最高！"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
