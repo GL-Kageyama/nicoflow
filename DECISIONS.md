@@ -13,4 +13,10 @@
 - `obws` は 0.14 に固定する。0.15 は Rust 1.89 を要求する一方、プロジェクトの `rust-version` は 1.77 であり、0.14 は Rust 1.70 以上で必要な obs-websocket v5 API を提供するため。
 - OBS のシーンアイテムは `obws` / obs-websocket の仕様に従い、index `0` を最背面、`GetSceneItemList` の要素数 - 1 を最前面として扱う。実 OBS での目視確認は T1 として `PENDING_HUMAN.md` に残す。
 - token 変更時は設定保存と config イベント配信を先に完了し、その後で OBS URL 更新を待つ。OBS 未起動・接続失敗は設定保存自体を失敗させず、ログだけ残して手動 URL 経路を維持する。起動時の port 代替は AppState 構築前に確定するため、最初の OBS URL から新ポートを使う。
+- `tauri-plugin-updater` は 2.12.0 に固定する。2.14 系は Rust 1.90 を要求するが、このプロジェクトの MSRV は Rust 1.77 であり、2.12.0 が必要な updater API と `requireSignedVersion` を備えるため。
+- updater endpoint と公開鍵は build 時の `NICOFLOW_UPDATER_ENDPOINT` / `NICOFLOW_UPDATER_PUBKEY` から取得し、両方が揃う場合だけ plugin を登録する。開発ビルドや未設定 CI に空の endpoint でネットワーク試行をさせないため。
+- 更新確認は設定ディレクトリの `update-state.json` で 24 時間に制限する。起動時とインストール直前の両方で `Live` を拒否し、確認中に配信が始まった場合も通知を抑制する。
+- 更新通知は event だけに依存せず、バックエンドにも保留通知を置く。起動時チェックが WebView の event 購読より先に完了しても、初期化時に IPC で取得してダイアログを表示できるため。
+- `createUpdaterArtifacts` は通常 CI に含めず、署名 secrets を要求する手動リリース workflow だけで有効にする。通常の push / pull request が更新署名鍵なしで失敗したり、未署名配布物を誤って公開対象にしたりしないため。
+- 更新 endpoint は GitHub Releases の `latest.json` とし、配布 workflow は Release を作成しない。公開操作と署名資格情報の管理は人間に残し、ローカル実行では外向き操作を行わないため。
 

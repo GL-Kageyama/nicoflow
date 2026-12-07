@@ -23,6 +23,7 @@ NicoFlow は YouTube、Google、OBS から承認または提携を受けてい�
 - 一時停止ホットキー、トレイ操作、テストコメント、クリア、7 項目の診断を提供する。
 - 受信、送信、フィルタ、ドロップ、OBS 表示、キュー、表示遅延を表示する。
 - ローカルサーバを `127.0.0.1` だけで待ち受ける。
+- 署名済みリリースでは、起動時に 1 日 1 回だけ更新を確認する。
 - テレメトリやクラッシュレポートを送信しない。
 
 ## 必要環境
@@ -109,6 +110,10 @@ Windows NSIS をネイティブビルドします。署名情報はローカル�
 信頼できるインストーラを公開する前に必要です。
 [docs/SIGNING.md](docs/SIGNING.md) を参照してください。
 
+署名済みの更新配布では `.github/workflows/release-updater.yml` を使い、
+`latest.json` と updater artifact を生成します。鍵、GitHub 変数、Release の公開順序は
+[docs/UPDATER.md](docs/UPDATER.md) にあります。
+
 ## テスト
 
 リポジトリのルートから次を実行します。
@@ -164,6 +169,7 @@ NicoFlow は設定とログをユーザーごとのアプリケーションデ�
 - [OBS の設定とトラブルシューティング](docs/OBS.md)
 - [YouTube の利用条件とデータ取扱い](docs/TOS.md)
 - [署名と公証](docs/SIGNING.md)
+- [自動更新と署名鍵の運用](docs/UPDATER.md)
 - [人間による確認待ち](PENDING_HUMAN.md)
 
 ## ライセンス

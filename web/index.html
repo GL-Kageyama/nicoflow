@@ -291,6 +291,34 @@
       </footer>
     </div>
 
+    <dialog
+      id="update-dialog"
+      class="update-dialog"
+      aria-labelledby="update-title"
+    >
+      <div class="update-dialog-body">
+        <span class="update-kicker">NicoFlow update</span>
+        <h2 id="update-title">新しいバージョンがあります</h2>
+        <p class="update-version">
+          現在 <span id="update-current-version">-</span>
+          <span aria-hidden="true"> / </span>
+          更新 <strong id="update-version">-</strong>
+        </p>
+        <div id="update-notes" class="update-notes" hidden></div>
+        <p class="update-warning">
+          更新すると NicoFlow が再起動します。配信を開始する前に適用してください。
+        </p>
+        <div class="update-actions">
+          <button id="update-later-button" class="button quiet" type="button">
+            あとで
+          </button>
+          <button id="update-install-button" class="button primary" type="button">
+            更新する
+          </button>
+        </div>
+      </div>
+    </dialog>
+
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     <script type="module" src="./app.js"></script>
   </body>

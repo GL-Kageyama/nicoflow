@@ -1,0 +1,291 @@
+name: Prepare signed updater release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v0.2.0
+        required: true
+        type: string
+      version:
+        description: Version from src-tauri/tauri.conf.json
+        required: true
+        type: string
+      notes:
+        description: Release notes embedded in latest.json
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-updater-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build signed updater artifacts (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    env:
+      NICOFLOW_UPDATER_ENDPOINT: ${{ vars.NICOFLOW_UPDATER_ENDPOINT }}
+      NICOFLOW_UPDATER_PUBKEY: ${{ vars.NICOFLOW_UPDATER_PUBKEY }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+      WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.WINDOWS_CERTIFICATE_THUMBPRINT }}
+      WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS
+            runner: macos-latest
+            artifact: nicoflow-updater-macos
+          - platform: Windows
+            runner: windows-latest
+            artifact: nicoflow-updater-windows
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate release inputs
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag must look like v0.2.0"
+            exit 1
+          fi
+          node - <<'NODE'
+          const fs = require("node:fs");
+          const config = JSON.parse(
+            fs.readFileSync("src-tauri/tauri.conf.json", "utf8"),
+          );
+          if (config.version !== process.env.RELEASE_VERSION) {
+            console.error(
+              `::error::version ${process.env.RELEASE_VERSION} does not match tauri.conf.json (${config.version})`,
+            );
+            process.exit(1);
+          }
+          NODE
+
+      - name: Validate updater secrets
+        shell: bash
+        run: |
+          for name in \
+            NICOFLOW_UPDATER_ENDPOINT \
+            NICOFLOW_UPDATER_PUBKEY \
+            TAURI_SIGNING_PRIVATE_KEY \
+            TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+          do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing required updater value: $name"
+              exit 1
+            fi
+          done
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            for name in \
+              APPLE_CERTIFICATE \
+              APPLE_CERTIFICATE_PASSWORD \
+              APPLE_SIGNING_IDENTITY \
+              APPLE_ID \
+              APPLE_PASSWORD \
+              APPLE_TEAM_ID
+            do
+              if [[ -z "${!name:-}" ]]; then
+                echo "::error::Missing required macOS signing value: $name"
+                exit 1
+              fi
+            done
+          elif [[ "$RUNNER_OS" == "Windows" ]]; then
+            for name in \
+              WINDOWS_CERTIFICATE \
+              WINDOWS_CERTIFICATE_PASSWORD \
+              WINDOWS_CERTIFICATE_THUMBPRINT \
+              WINDOWS_TIMESTAMP_URL
+            do
+              if [[ -z "${!name:-}" ]]; then
+                echo "::error::Missing required Windows signing value: $name"
+                exit 1
+              fi
+            done
+          fi
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add macOS universal targets
+        if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Prepare release configuration
+        shell: bash
+        run: |
+          node scripts/prepare-updater-config.mjs \
+            "$RUNNER_TEMP/nicoflow-updater.json" \
+            "$NICOFLOW_UPDATER_ENDPOINT" \
+            "$NICOFLOW_UPDATER_PUBKEY"
+
+      - name: Import Windows signing certificate
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bytes = [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE)
+          $pfx = Join-Path $env:RUNNER_TEMP "nicoflow-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, $bytes)
+          $password = ConvertTo-SecureString `
+            $env:WINDOWS_CERTIFICATE_PASSWORD `
+            -AsPlainText `
+            -Force
+          $certificate = Import-PfxCertificate `
+            -FilePath $pfx `
+            -CertStoreLocation Cert:\CurrentUser\My `
+            -Password $password
+          if ($certificate.Thumbprint -ne $env:WINDOWS_CERTIFICATE_THUMBPRINT) {
+            throw "Imported certificate thumbprint does not match the configured thumbprint"
+          }
+          $config = Join-Path $env:RUNNER_TEMP "nicoflow-windows-signing.json"
+          @{
+            bundle = @{
+              windows = @{
+                certificateThumbprint = $env:WINDOWS_CERTIFICATE_THUMBPRINT
+                digestAlgorithm = "sha256"
+                timestampUrl = $env:WINDOWS_TIMESTAMP_URL
+              }
+            }
+          } | ConvertTo-Json -Depth 5 | Set-Content $config -Encoding utf8
+          "NICOFLOW_WINDOWS_SIGNING_CONFIG=$config" |
+            Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build macOS universal updater
+        if: runner.os == 'macOS'
+        working-directory: src-tauri
+        run: |
+          cargo tauri build \
+            --target universal-apple-darwin \
+            --bundles dmg \
+            --config tauri.updater.conf.json \
+            --config "$RUNNER_TEMP/nicoflow-updater.json"
+
+      - name: Build Windows signed updater
+        if: runner.os == 'Windows'
+        working-directory: src-tauri
+        shell: pwsh
+        run: |
+          cargo tauri build `
+            --bundles nsis `
+            --config tauri.updater.conf.json `
+            --config "$env:RUNNER_TEMP\nicoflow-updater.json" `
+            --config "$env:NICOFLOW_WINDOWS_SIGNING_CONFIG"
+
+      - name: Verify macOS signature and notarization
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app_path="$(find "src-tauri/target/universal-apple-darwin/release/bundle/macos" -maxdepth 1 -name "*.app" -print -quit)"
+          codesign --verify --deep --strict --verbose=2 "$app_path"
+          spctl --assess --type execute --verbose=2 "$app_path"
+          xcrun stapler validate "$app_path"
+          test -s src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+          test -s src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+
+      - name: Verify Windows signatures
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $artifacts = @(
+            "src-tauri\target\release\nicoflow.exe"
+          ) + @(
+            Get-ChildItem "src-tauri\target\release\bundle\nsis\*.exe" |
+              Select-Object -ExpandProperty FullName
+          )
+          foreach ($artifact in $artifacts) {
+            signtool verify /pa /all /v $artifact
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $updater = Get-ChildItem "src-tauri\target\release\bundle\nsis\*setup.exe" |
+            Select-Object -First 1
+          if (-not $updater) { throw "NSIS updater artifact was not generated" }
+          if (-not (Test-Path "$($updater.FullName).sig")) {
+            throw "NSIS updater signature was not generated"
+          }
+
+      - name: Upload updater artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+            src-tauri/target/release/bundle/nsis/*.exe
+            src-tauri/target/release/bundle/nsis/*.exe.sig
+
+  manifest:
+    name: Generate latest.json
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Download updater artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: nicoflow-updater-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate latest.json
+        shell: bash
+        env:
+          RELEASE_NOTES: ${{ inputs.notes }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          node scripts/updater-manifest.mjs \
+            --version "$RELEASE_VERSION" \
+            --notes "$RELEASE_NOTES" \
+            --download-dir artifacts \
+            --base-url "https://github.com/$REPOSITORY/releases/download/$RELEASE_TAG" \
+            --output latest.json
+
+      - name: Upload latest.json
+        uses: actions/upload-artifact@v4
+        with:
+          name: nicoflow-updater-manifest
+          path: latest.json
+          if-no-files-found: error
+          retention-days: 14

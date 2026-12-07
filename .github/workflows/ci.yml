@@ -52,10 +52,13 @@ jobs:
       - name: Run overlay tests
         run: node --test overlay/
 
+      - name: Run release helper tests
+        run: node --test scripts/
+
       - name: Check JavaScript syntax
         shell: bash
         run: |
-          for file in overlay/*.js web/*.js; do
+          for file in overlay/*.js web/*.js scripts/*.mjs; do
             node --check "$file"
           done
 
@@ -117,10 +120,12 @@ jobs:
 
       - name: Build Windows or unsigned macOS installer
         if: runner.os != 'macOS' || env.APPLE_CERTIFICATE == ''
+        working-directory: src-tauri
         run: cargo tauri build --bundles ${{ matrix.bundle }}
 
       - name: Build signed and notarized macOS installer
         if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
+        working-directory: src-tauri
         run: cargo tauri build --bundles ${{ matrix.bundle }}
 
       - name: Verify macOS signature and notarization

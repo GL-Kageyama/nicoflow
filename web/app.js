@@ -137,6 +137,12 @@ const elements = {
   obsSetupButton: document.querySelector("#obs-setup-button"),
   manualUrl: document.querySelector("#manual-overlay-url"),
   copyUrlButton: document.querySelector("#copy-url-button"),
+  updateDialog: document.querySelector("#update-dialog"),
+  updateCurrentVersion: document.querySelector("#update-current-version"),
+  updateVersion: document.querySelector("#update-version"),
+  updateNotes: document.querySelector("#update-notes"),
+  updateLaterButton: document.querySelector("#update-later-button"),
+  updateInstallButton: document.querySelector("#update-install-button"),
   saveState: document.querySelector("#save-state"),
   toast: document.querySelector("#toast"),
   metricReceived: document.querySelector("#metric-received"),
@@ -231,6 +237,8 @@ async function invoke(command, args = {}) {
       return null;
     case "obs_manual_url":
       return fallback.manualUrl;
+    case "get_update_notice":
+      return null;
     case "obs_setup":
       throw new Error(
         "OBS 自動設定はデスクトップアプリで利用できます。手動設定用 URL をコピーしてください。",
@@ -307,6 +315,38 @@ function showToast(message, isError = false) {
   toastTimer = window.setTimeout(() => {
     elements.toast.hidden = true;
   }, 3600);
+}
+
+function showUpdateNotice(notice) {
+  if (!notice?.version || !elements.updateDialog) return;
+  elements.updateCurrentVersion.textContent = notice.currentVersion || "-";
+  elements.updateVersion.textContent = notice.version;
+  if (notice.notes) {
+    elements.updateNotes.textContent = notice.notes;
+    elements.updateNotes.hidden = false;
+  } else {
+    elements.updateNotes.textContent = "";
+    elements.updateNotes.hidden = true;
+  }
+  elements.updateInstallButton.disabled = false;
+  elements.updateInstallButton.textContent = "更新する";
+  if (!elements.updateDialog.open) {
+    elements.updateDialog.showModal();
+  }
+}
+
+async function installAvailableUpdate() {
+  elements.updateInstallButton.disabled = true;
+  elements.updateInstallButton.textContent = "更新中";
+  try {
+    await invoke("install_update");
+    elements.updateDialog.close();
+    showToast("更新を適用しました");
+  } catch (error) {
+    showToast(errorText(error), true);
+    elements.updateInstallButton.disabled = false;
+    elements.updateInstallButton.textContent = "更新する";
+  }
 }
 
 function errorText(error) {
@@ -890,6 +930,10 @@ function bindEvents() {
   elements.runDiagnosticsButton.addEventListener("click", runDiagnostics);
   elements.openLogsButton.addEventListener("click", openLogs);
   elements.copyUrlButton.addEventListener("click", copyManualUrl);
+  elements.updateLaterButton.addEventListener("click", () => {
+    elements.updateDialog.close();
+  });
+  elements.updateInstallButton.addEventListener("click", installAvailableUpdate);
   elements.obsSetupButton.addEventListener("click", setupObs);
   elements.connectButton.addEventListener("click", connectSource);
   elements.disconnectButton.addEventListener("click", disconnectSource);
@@ -925,6 +969,13 @@ async function listenForNativeEvents() {
   await tauriEvents.listen("clear", () => {
     postPreview({ type: "clear" });
   });
+  await tauriEvents.listen("update-available", (event) => {
+    showUpdateNotice(event.payload);
+  });
+  const pendingUpdate = await invoke("get_update_notice");
+  if (pendingUpdate) {
+    showUpdateNotice(pendingUpdate);
+  }
 }
 
 async function init() {

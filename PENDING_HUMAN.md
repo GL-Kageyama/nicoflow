@@ -8,3 +8,5 @@
 - M5 後: Apple Developer 証明書と公証用 secrets を設定して署名 workflow を実行し、クリーンな macOS 実機で Gatekeeper が DMG とアプリを受け入れることを確認する（資格情報なしのため実署名・公証は未実施）。
 - M5 後: Windows コード署名証明書を用意し、`docs/SIGNING.md` の手順で NSIS とアプリ本体を署名・timestamp・`signtool verify` まで確認する（証明書なしのため実署名は未実施）。
 - M5 後: Windows 実機で NSIS をインストールし、起動・OBS 連携・SmartScreen 表示を確認する（この環境は macOS）。
+- リリース前: 更新署名鍵を生成して `NICOFLOW_UPDATER_PUBKEY` / `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` を設定し、`Prepare signed updater release` を実際に実行する（秘密鍵と GitHub 変数が未提供のため未実施）。
+- リリース前: 署名済み Release の `latest.json` を HTTPS で取得し、macOS arm64 / x86_64 と Windows x64 で 1 つ前のバージョンから実更新できることを確認する。`Live` 中に再起動しないこと、署名不一致を拒否することも確認する。

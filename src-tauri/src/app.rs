@@ -8,13 +8,22 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::output::Output;
 use crate::state::{AppState, Event};
+use crate::update::{self, RuntimeUpdateConfig};
 
 const MAIN_WINDOW: &str = "main";
 const TRAY_ID: &str = "nicoflow-tray";
 const HOTKEY: &str = "CommandOrControl+Shift+P";
 
 pub fn run() {
-    tauri::Builder::default()
+    let updater_config = match update::runtime_config() {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::warn!(%error, "automatic update configuration is disabled");
+            None
+        }
+    };
+
+    let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(
             |app, _arguments, _working_directory| {
                 show_main_window(app);
@@ -28,8 +37,19 @@ pub fn run() {
                     }
                 })
                 .build(),
-        )
-        .setup(setup)
+        );
+
+    if let Some(config) = &updater_config {
+        builder = builder.plugin(
+            tauri_plugin_updater::Builder::new()
+                .pubkey(config.pubkey.clone())
+                .build(),
+        );
+    }
+
+    builder
+        .manage(update::PendingUpdate::default())
+        .setup(move |app| setup(app, updater_config))
         .invoke_handler(tauri::generate_handler![
             crate::commands::get_snapshot,
             crate::commands::get_status,
@@ -43,6 +63,8 @@ pub fn run() {
             crate::commands::obs_manual_url,
             crate::commands::obs_setup,
             crate::commands::open_logs,
+            crate::update::get_update_notice,
+            crate::update::install_update,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -54,7 +76,10 @@ pub fn run() {
         .expect("failed to run NicoFlow");
 }
 
-fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
+fn setup(
+    app: &mut App,
+    updater_config: Option<RuntimeUpdateConfig>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let (mut config, mut warnings) = crate::config::load();
     let preferred = config.server.port;
     let (listener, port) = tauri::async_runtime::block_on(crate::server::bind_port(preferred))?;
@@ -69,6 +94,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState::with_config_path(config, port, crate::config::path());
     state.startup_warnings.lock().extend(warnings);
     app.manage(state.clone());
+    update::spawn_startup_check(app.handle().clone(), state.clone(), updater_config);
 
     let auto_connect = state.config().app.auto_connect;
     let auto_obs_setup = state.config().obs.auto_setup;

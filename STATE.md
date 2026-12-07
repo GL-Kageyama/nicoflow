@@ -1,2 +1,2 @@
-current: M5 / task 5-6
-直近メモ: 5-5 完了。README / `docs/OBS.md` / `docs/TOS.md` / `docs/SIGNING.md` を追加し、GUI と実装済み機能、OBS 自動・手動手順、Innertube とデータ取扱い、署名を文書化。次: 自動更新。
+current: M5 / task 5-7
+直近メモ: 5-6 完了。tauri-plugin-updater 2.12.0、24 時間 gate、Live 中拒否、保留通知、更新ダイアログ、署名済みリリース候補 workflow、`latest.json` 生成、運用手順を追加。次: 最終 debug bundle 確認。

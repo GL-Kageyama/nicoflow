@@ -45,3 +45,4 @@
 | 2026-12-08 | 5-3 完了。macOS 証明書・公証 secrets が揃う場合だけ Tauri の署名・公証を実行し、署名検証・Gatekeeper 評価・staple 検証まで行う条件分岐を追加。未設定時は未署名 DMG。次: Windows 署名手順 |
 | 2026-12-08 | 5-4 完了。`docs/SIGNING.md` に macOS secrets と、Windows PFX の secret 化・証明書ストア取込・Tauri config overlay・NSIS / app の signtool 検証・SmartScreen の注意を文書化。実署名は人間確認へ。次: README / OBS / TOS |
 | 2026-12-08 | 5-5 完了。README を実装済み機能・必要環境・ビルド・操作・配布注意へ刷新し、`docs/OBS.md` の自動 / 手動設定と `docs/TOS.md` の Innertube・データ取扱い・第三者サービス注意を追加。次: 自動更新 |
+| 2026-12-08 | 5-6 完了。updater 2.12.0 固定、build 時 endpoint / 公開鍵、24 時間 gate、Live 中拒否、保留通知、更新ダイアログ、署名済みリリース候補 workflow、`latest.json` 生成、鍵運用文書を追加。Rust 89 tests / overlay + helper 37 tests / fmt / clippy / JS / YAML / JSON clean。使い捨て鍵で `.app.tar.gz` 14.26 MiB + `.sig` 生成、960×720 / 720×540 のダイアログ表示、更新 plugin 有効 app の起動を確認。次: 最終 debug bundle |
