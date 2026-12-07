@@ -1,0 +1,368 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use arc_swap::ArcSwap;
+use parking_lot::Mutex;
+use serde::Serialize;
+use tokio::sync::{broadcast, watch};
+use tokio::task::JoinHandle;
+
+use crate::config::{Config, OverlayConfig};
+
+pub type CommentId = String;
+pub type AuthorId = String;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Event {
+    Hello(Hello),
+    Chat(ChatComment),
+    Delete { id: CommentId },
+    DeleteAuthor { author_id: AuthorId },
+    Status { state: ConnStatus },
+    Config { config: Config },
+    Clear,
+    Stats(ServerStats),
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hello {
+    pub config: Config,
+    pub status: ConnStatus,
+    pub tombstones: Vec<CommentId>,
+    pub banned_authors: Vec<AuthorId>,
+    pub clear: bool,
+    pub server_version: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatComment {
+    pub id: CommentId,
+    pub received_at: i64,
+    pub author: Author,
+    pub runs: Vec<Run>,
+    pub text: String,
+    pub superchat: Option<Superchat>,
+    pub membership: Option<Membership>,
+    pub kind: MessageKind,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum MessageKind {
+    Text,
+    Superchat,
+    Sticker,
+    Membership,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Author {
+    pub id: AuthorId,
+    pub name: String,
+    pub name_color: Option<String>,
+    pub is_owner: bool,
+    pub is_moderator: bool,
+    pub is_member: bool,
+    pub member_months: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Run {
+    Text { text: String },
+    Emoji { url: String, label: String },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Superchat {
+    pub amount_text: String,
+    pub tier: u8,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Membership {
+    pub months: u32,
+    pub is_gift: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum ConnStatus {
+    Idle,
+    Resolving,
+    WaitingForStart,
+    Connecting,
+    Live {
+        since: i64,
+    },
+    Reconnecting {
+        attempt: u32,
+        next_in_ms: u64,
+        reason: String,
+    },
+    Ended,
+    Error {
+        kind: ErrorKind,
+        message: String,
+        hint: Option<String>,
+    },
+}
+
+impl Default for ConnStatus {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ErrorKind {
+    InvalidUrl,
+    NotFound,
+    ChatDisabled,
+    LoginRequired,
+    Parse,
+    Network,
+    Obs,
+    Config,
+    Internal,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerStats {
+    pub received: u64,
+    pub filtered: u64,
+    pub sent: u64,
+    pub dropped_channel: u64,
+    pub clients: usize,
+    pub queue_hint: u64,
+    pub obs_clients_on_screen: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct Counters {
+    pub received: AtomicU64,
+    pub filtered: AtomicU64,
+    pub sent: AtomicU64,
+    pub dropped_channel: AtomicU64,
+}
+
+impl Counters {
+    pub fn snapshot(&self, clients: usize) -> ServerStats {
+        ServerStats {
+            received: self.received.load(Ordering::Relaxed),
+            filtered: self.filtered.load(Ordering::Relaxed),
+            sent: self.sent.load(Ordering::Relaxed),
+            dropped_channel: self.dropped_channel.load(Ordering::Relaxed),
+            clients,
+            queue_hint: 0,
+            obs_clients_on_screen: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientStat {
+    pub client: String,
+    pub on_screen: u32,
+    pub queued: u32,
+    pub dropped_local: u64,
+    pub display_delay_ms: u64,
+}
+
+pub struct Session {
+    pub cancel: Arc<AtomicBool>,
+    pub join: JoinHandle<()>,
+    pub video_id: String,
+    pub url: String,
+}
+
+pub struct LruSet {
+    cap: usize,
+    map: HashSet<CommentId>,
+    order: VecDeque<CommentId>,
+}
+
+impl LruSet {
+    pub fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            map: HashSet::with_capacity(cap),
+            order: VecDeque::with_capacity(cap),
+        }
+    }
+
+    pub fn insert(&mut self, id: CommentId) {
+        if self.map.contains(&id) {
+            if let Some(position) = self.order.iter().position(|item| item == &id) {
+                self.order.remove(position);
+            }
+        }
+        self.map.insert(id.clone());
+        self.order.push_back(id);
+        while self.order.len() > self.cap {
+            if let Some(removed) = self.order.pop_front() {
+                self.map.remove(&removed);
+            }
+        }
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.map.contains(id)
+    }
+
+    pub fn snapshot(&self) -> Vec<CommentId> {
+        self.order.iter().cloned().collect()
+    }
+}
+
+pub struct AppState {
+    pub config: ArcSwap<Config>,
+    pub status: watch::Sender<ConnStatus>,
+    pub hub: broadcast::Sender<Event>,
+    pub tombs: Mutex<LruSet>,
+    pub banned: Mutex<HashSet<AuthorId>>,
+    pub counters: Counters,
+    pub session: Mutex<Option<Session>>,
+    pub client_stats: Mutex<HashMap<u64, ClientStat>>,
+    pub port: u16,
+    pub token: String,
+    pub last_url: Mutex<String>,
+    pub paused: AtomicBool,
+}
+
+impl AppState {
+    pub fn new(config: Config, port: u16) -> Arc<Self> {
+        let token = config.server.token.clone();
+        let last_url = config.source.url.clone();
+        let (status, _) = watch::channel(ConnStatus::default());
+        let (hub, _) = broadcast::channel(1024);
+        Arc::new(Self {
+            config: ArcSwap::from_pointee(config),
+            status,
+            hub,
+            tombs: Mutex::new(LruSet::new(4096)),
+            banned: Mutex::new(HashSet::new()),
+            counters: Counters::default(),
+            session: Mutex::new(None),
+            client_stats: Mutex::new(HashMap::new()),
+            port,
+            token,
+            last_url: Mutex::new(last_url),
+            paused: AtomicBool::new(false),
+        })
+    }
+
+    pub fn config(&self) -> Arc<Config> {
+        self.config.load_full()
+    }
+
+    pub fn set_config(&self, config: Config) {
+        self.config.store(Arc::new(config));
+    }
+
+    pub fn current_status(&self) -> ConnStatus {
+        self.status.borrow().clone()
+    }
+
+    pub fn set_status(&self, status: ConnStatus) {
+        let _ = self.status.send(status.clone());
+        let _ = self.hub.send(Event::Status { state: status });
+    }
+
+    pub fn hello(&self) -> Hello {
+        Hello {
+            config: (*self.config()).clone(),
+            status: self.current_status(),
+            tombstones: self.tombs.lock().snapshot(),
+            banned_authors: self.banned.lock().iter().cloned().collect(),
+            clear: true,
+            server_version: env!("CARGO_PKG_VERSION").into(),
+        }
+    }
+
+    pub fn stats(&self) -> ServerStats {
+        let mut stats = self.counters.snapshot(self.client_stats.lock().len());
+        stats.obs_clients_on_screen = self
+            .client_stats
+            .lock()
+            .values()
+            .filter(|stat| stat.client == "overlay")
+            .map(|stat| stat.on_screen)
+            .max()
+            .unwrap_or(0);
+        stats
+    }
+
+    pub fn overlay(&self) -> OverlayConfig {
+        self.config().overlay.clone()
+    }
+}
+
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub config: Config,
+    pub status: ConnStatus,
+    pub obs: ObsSnapshot,
+    pub last_url: String,
+    pub paused: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObsSnapshot {
+    pub state: String,
+    pub source_name: String,
+    pub message: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lru_evicts_oldest_ids() {
+        let mut set = LruSet::new(2);
+        set.insert("a".into());
+        set.insert("b".into());
+        set.insert("a".into());
+        set.insert("c".into());
+        assert!(!set.contains("b"));
+        assert!(set.contains("a"));
+        assert!(set.contains("c"));
+    }
+
+    #[test]
+    fn app_state_exposes_one_config_source() {
+        let state = AppState::new(Config::default(), 8787);
+        let mut config = (*state.config()).clone();
+        config.overlay.duration_ms = 9000;
+        state.set_config(config);
+        assert_eq!(state.overlay().duration_ms, 9000);
+    }
+
+    #[test]
+    fn hello_always_requests_clear() {
+        let state = AppState::new(Config::default(), 8787);
+        assert!(state.hello().clear);
+    }
+}
