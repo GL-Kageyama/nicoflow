@@ -1,2 +1,2 @@
-current: M4 / task 4-4
-直近メモ: 4-3 完了。ブラウザで NG ワード / NG ユーザーを追加・削除し、入力値と件数が保存されることを確認。次: 見た目変更のホット適用確認。
+current: M4 / acceptance
+直近メモ: 4-4 完了。opacity / stroke / font の CSS 変数を 350ms 後にプレビューで確認し、単色 #ff6600 の新規コメントも即時反映。次: M4 受け入れ、debug bundle、tag m4。
