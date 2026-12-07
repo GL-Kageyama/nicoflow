@@ -1,0 +1,385 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use reqwest::{Client, StatusCode};
+use serde_json::{json, Value};
+use tokio::sync::mpsc::Sender;
+
+use super::parse::{
+    extract_json_after, innertube_params, is_live, live_continuation, next_continuation,
+    parse_actions, ParsedAction,
+};
+use super::{Source, SourceError};
+use crate::state::{now_ms, ConnStatus, ErrorKind, Event};
+
+const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
+AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+
+pub struct Innertube {
+    client: Client,
+    video_id: String,
+    lang: String,
+    api_key: String,
+    client_version: String,
+    continuation: Option<String>,
+}
+
+struct PollResult {
+    actions: Vec<ParsedAction>,
+    timeout_ms: u64,
+}
+
+impl Innertube {
+    pub fn new(video_id: String, lang: String) -> Self {
+        Self {
+            client: Client::builder()
+                .timeout(Duration::from_secs(15))
+                .build()
+                .unwrap_or_else(|_| Client::new()),
+            video_id,
+            lang,
+            api_key: String::new(),
+            client_version: String::new(),
+            continuation: None,
+        }
+    }
+
+    pub async fn resolve(&mut self) -> Result<(), SourceError> {
+        let url = format!(
+            "https://www.youtube.com/live_chat?is_popout=1&v={}&hl={}",
+            self.video_id, self.lang
+        );
+        let response = self
+            .client
+            .get(url)
+            .header("cookie", "SOCS=CAI")
+            .header("user-agent", USER_AGENT)
+            .send()
+            .await
+            .map_err(network_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(http_error(status));
+        }
+        let html = response.text().await.map_err(network_error)?;
+        let (api_key, client_version) =
+            innertube_params(&html).map_err(|error| SourceError::Parse(error.to_string()))?;
+        let initial_text = extract_json_after(&html, "ytInitialData")
+            .ok_or_else(|| SourceError::Parse("ytInitialData not found".into()))?;
+        let initial = serde_json::from_str::<Value>(initial_text)
+            .map_err(|error| SourceError::Parse(error.to_string()))?;
+        if is_live(&initial) == Some(false) {
+            return Err(SourceError::Ended);
+        }
+        let continuation = live_continuation(&initial).ok_or(SourceError::ChatDisabled)?;
+
+        self.api_key = api_key;
+        self.client_version = client_version;
+        self.continuation = Some(continuation);
+        Ok(())
+    }
+
+    async fn poll_once(&mut self) -> Result<PollResult, SourceError> {
+        let continuation = self.continuation.clone().ok_or(SourceError::Parse(
+            "continuation is missing before poll".into(),
+        ))?;
+        let body = json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB",
+                    "clientVersion": self.client_version,
+                    "hl": self.lang,
+                    "gl": "JP"
+                }
+            },
+            "continuation": continuation
+        });
+        let response = self
+            .client
+            .post("https://www.youtube.com/youtubei/v1/live_chat/get_live_chat")
+            .query(&[("key", self.api_key.as_str()), ("prettyPrint", "false")])
+            .header("cookie", "SOCS=CAI")
+            .header("user-agent", USER_AGENT)
+            .header("x-youtube-client-name", "1")
+            .header("x-youtube-client-version", &self.client_version)
+            .json(&body)
+            .send()
+            .await
+            .map_err(network_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(http_error(status));
+        }
+        let payload = response.json::<Value>().await.map_err(network_error)?;
+        let actions = parse_actions(&payload);
+        let (next, timeout_ms) = next_continuation(&payload).unwrap_or_default();
+        self.continuation = if next.is_empty() { None } else { Some(next) };
+        Ok(PollResult {
+            actions,
+            timeout_ms: timeout_ms.max(2000),
+        })
+    }
+
+    async fn backoff(&self, attempt: u32, cancel: &AtomicBool) -> bool {
+        let delay = 1000_u64
+            .saturating_mul(2_u64.saturating_pow(attempt.saturating_sub(1).min(6)))
+            .min(60_000);
+        for _ in 0..delay / 100 {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        !cancel.load(Ordering::Relaxed)
+    }
+}
+
+#[async_trait]
+impl Source for Innertube {
+    async fn run(&mut self, tx: Sender<Event>, cancel: Arc<AtomicBool>) -> Result<(), SourceError> {
+        let _ = tx
+            .send(Event::Status {
+                state: ConnStatus::Resolving,
+            })
+            .await;
+        self.resolve().await?;
+        let _ = tx
+            .send(Event::Status {
+                state: ConnStatus::Connecting,
+            })
+            .await;
+
+        let mut failures = 0_u32;
+        let mut parse_failures = 0_u32;
+        let mut first_poll = true;
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(SourceError::Cancelled);
+            }
+            if self.continuation.is_none() {
+                match self.resolve().await {
+                    Ok(()) => {}
+                    Err(SourceError::NotFound) => return Err(SourceError::NotFound),
+                    Err(error) if error.is_fatal() => return Err(error),
+                    Err(error) => {
+                        failures += 1;
+                        if matches!(error, SourceError::Parse(_)) {
+                            parse_failures += 1;
+                            if parse_failures >= 3 {
+                                return Err(error);
+                            }
+                        }
+                        send_reconnecting(&tx, failures, &error).await;
+                        if !self.backoff(failures, &cancel).await {
+                            return Err(SourceError::Cancelled);
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            match self.poll_once().await {
+                Ok(result) => {
+                    failures = 0;
+                    parse_failures = 0;
+                    if first_poll {
+                        first_poll = false;
+                        let _ = tx
+                            .send(Event::Status {
+                                state: ConnStatus::Live { since: now_ms() },
+                            })
+                            .await;
+                    }
+                    for action in result.actions {
+                        if tx.send(action_event(action)).await.is_err() {
+                            return Err(SourceError::Cancelled);
+                        }
+                    }
+                    tokio::select! {
+                        _ = wait_for_cancel(&cancel) => return Err(SourceError::Cancelled),
+                        _ = tokio::time::sleep(Duration::from_millis(result.timeout_ms)) => {}
+                    }
+                }
+                Err(SourceError::Ended) => return Err(SourceError::Ended),
+                Err(SourceError::Cancelled) => return Err(SourceError::Cancelled),
+                Err(error) if error.is_fatal() => return Err(error),
+                Err(error) => {
+                    failures += 1;
+                    if matches!(error, SourceError::Parse(_)) {
+                        parse_failures += 1;
+                        if parse_failures >= 3 {
+                            return Err(error);
+                        }
+                    }
+                    self.continuation = None;
+                    send_reconnecting(&tx, failures, &error).await;
+                    if !self.backoff(failures, &cancel).await {
+                        return Err(SourceError::Cancelled);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn extract_video_id(input: &str) -> Result<String, SourceError> {
+    let value = input.trim();
+    if is_video_id(value) {
+        return Ok(value.to_owned());
+    }
+
+    let without_fragment = value.split('#').next().unwrap_or(value);
+    let without_query = without_fragment
+        .split('?')
+        .next()
+        .unwrap_or(without_fragment);
+    if let Some((_, query)) = without_fragment.split_once('?') {
+        for pair in query.split('&') {
+            if let Some(id) = pair.strip_prefix("v=") {
+                if is_video_id(id) {
+                    return Ok(id.to_owned());
+                }
+            }
+        }
+    }
+
+    let candidate = without_query.trim_end_matches('/');
+    let id = if let Some(index) = candidate.find("/live/") {
+        candidate.get(index + 6..)
+    } else if let Some(index) = candidate.find("/shorts/") {
+        candidate.get(index + 8..)
+    } else if let Some(index) = candidate.find("youtu.be/") {
+        candidate.get(index + 9..)
+    } else {
+        None
+    }
+    .and_then(|tail| tail.split(['/', '?', '&']).next())
+    .unwrap_or_default();
+    if is_video_id(id) {
+        Ok(id.to_owned())
+    } else {
+        Err(SourceError::InvalidVideoId)
+    }
+}
+
+fn is_video_id(value: &str) -> bool {
+    value.len() == 11
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+fn action_event(action: ParsedAction) -> Event {
+    match action {
+        ParsedAction::Chat(comment) => Event::Chat(comment),
+        ParsedAction::Delete(id) => Event::Delete { id },
+        ParsedAction::DeleteAuthor(author_id) => Event::DeleteAuthor { author_id },
+    }
+}
+
+fn network_error(error: reqwest::Error) -> SourceError {
+    SourceError::Network(error.to_string())
+}
+
+fn http_error(status: StatusCode) -> SourceError {
+    match status {
+        StatusCode::NOT_FOUND => SourceError::NotFound,
+        StatusCode::GONE => SourceError::Ended,
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => SourceError::LoginRequired,
+        _ => SourceError::Http(status.as_u16()),
+    }
+}
+
+async fn send_reconnecting(tx: &Sender<Event>, attempt: u32, error: &SourceError) {
+    let next_in_ms = 1000_u64
+        .saturating_mul(2_u64.saturating_pow(attempt.saturating_sub(1).min(6)))
+        .min(60_000);
+    let _ = tx
+        .send(Event::Status {
+            state: ConnStatus::Reconnecting {
+                attempt,
+                next_in_ms,
+                reason: error.to_string(),
+            },
+        })
+        .await;
+}
+
+async fn wait_for_cancel(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Relaxed) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+pub fn error_status(error: &SourceError) -> ConnStatus {
+    let kind = match error {
+        SourceError::InvalidVideoId => ErrorKind::InvalidUrl,
+        SourceError::NotFound => ErrorKind::NotFound,
+        SourceError::ChatDisabled => ErrorKind::ChatDisabled,
+        SourceError::LoginRequired => ErrorKind::LoginRequired,
+        SourceError::Parse(_) => ErrorKind::Parse,
+        SourceError::Network(_) | SourceError::Http(_) => ErrorKind::Network,
+        SourceError::Ended | SourceError::Cancelled => ErrorKind::Internal,
+    };
+    ConnStatus::Error {
+        kind,
+        message: error.user_message().into(),
+        hint: error.hint().map(str::to_owned),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_supported_youtube_url_shapes_and_direct_ids() {
+        let id = "dQw4w9WgXcQ";
+        for input in [
+            id,
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10",
+            "https://www.youtube.com/live/dQw4w9WgXcQ?feature=share",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+        ] {
+            assert_eq!(extract_video_id(input).expect("video id"), id);
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_video_ids() {
+        assert!(matches!(
+            extract_video_id("https://example.com/not-youtube"),
+            Err(SourceError::InvalidVideoId)
+        ));
+    }
+
+    #[test]
+    fn maps_source_errors_to_user_facing_status() {
+        let status = error_status(&SourceError::ChatDisabled);
+        let value = serde_json::to_value(status).expect("status");
+        assert_eq!(value["state"], "error");
+        assert_eq!(value["kind"], "chatDisabled");
+        assert!(value["hint"].as_str().is_some());
+    }
+
+    #[tokio::test]
+    async fn backoff_returns_immediately_when_cancelled() {
+        let instance = Innertube::new("dQw4w9WgXcQ".into(), "ja".into());
+        let cancel = AtomicBool::new(true);
+        assert!(!instance.backoff(4, &cancel).await);
+    }
+
+    #[tokio::test]
+    async fn optional_live_one_poll_smoke() {
+        let Ok(url) = std::env::var("NICOFLOW_TEST_LIVE_URL") else {
+            return;
+        };
+        let video_id = extract_video_id(&url).expect("test URL");
+        let mut source = Innertube::new(video_id, "ja".into());
+        source.resolve().await.expect("resolve");
+        source.poll_once().await.expect("one poll");
+    }
+}

@@ -22,3 +22,4 @@
 | 2026-12-08 | 1-7 完了。単一起動・トレイ・`Ctrl/Cmd+Shift+P`・閉じる時トレイ格納を実装。実アプリで二重起動収束、healthz、設定再起動復元を確認。fmt / clippy -D warnings / Rust 22 / JS 36 が緑。次: debug bundle |
 | 2026-12-08 | M1 受け入れ完了。`cargo tauri build --debug` で `.app` 41MB / `.dmg` 8.96MB を生成。tag m1。次: M2 parser |
 | 2026-12-08 | 2-1 完了。HTML/JSON 抽出、通常/スパチャ/メンバー/絵文字、削除 2 種、継続トークンを実装。fixture 8 pass / 0 fail、clippy clean。次: Innertube |
+| 2026-12-08 | 2-2 完了。URL 抽出、live_chat resolve、継続トークン poll、再解決、キャンセル、指数バックオフ、解析失敗 3 回リトライ、任意の実配信 1 poll を実装。innertube 5 pass / 0 fail、clippy clean。次: pipeline |
