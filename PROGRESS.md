@@ -43,3 +43,4 @@
 | 2026-12-08 | 5-1 完了。M4 状態の `cargo fmt --check` / clippy -D warnings / Rust 82 tests / overlay 36 tests / 全 JS syntax が緑。次: Windows / macOS CI |
 | 2026-12-08 | 5-2 完了。macOS 品質検査と windows-latest / macos-latest のネイティブ NSIS / DMG ビルド・artifact 保存を `.github/workflows/ci.yml` に定義。次: macOS 署名・公証 |
 | 2026-12-08 | 5-3 完了。macOS 証明書・公証 secrets が揃う場合だけ Tauri の署名・公証を実行し、署名検証・Gatekeeper 評価・staple 検証まで行う条件分岐を追加。未設定時は未署名 DMG。次: Windows 署名手順 |
+| 2026-12-08 | 5-4 完了。`docs/SIGNING.md` に macOS secrets と、Windows PFX の secret 化・証明書ストア取込・Tauri config overlay・NSIS / app の signtool 検証・SmartScreen の注意を文書化。実署名は人間確認へ。次: README / OBS / TOS |
