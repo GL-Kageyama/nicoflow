@@ -1,21 +1,171 @@
 # NicoFlow
 
-YouTube Live のコメントを、OBS のブラウザソース上でニコニコ風に流す Windows / macOS 向けデスクトップアプリです。
+YouTube Live のコメントを、OBS のブラウザソース上でニコニコ風に流す Windows /
+macOS 向けデスクトップアプリです。OBS を起動して NicoFlow に配信 URL を貼ると、
+アプリ内プレビューと OBS 出力が同じ描画コードでコメントを表示します。
 
-現在は M0 の描画エンジンを実装しています。ビルド不要の HTML / CSS / JavaScript で動作し、OBS 内蔵ブラウザと通常のブラウザで同じ描画を使います。
+> **重要:** 現在の NicoFlow は、YouTube Web クライアントの Innertube
+> エンドポイントから公開チャットを取得します。これは公式に文書化された API
+> ではなく、YouTube の利用条件と衝突する可能性や、予告なく利用できなくなる
+> 可能性があります。利用時点の条件を確認し、判断と責任は配信者が負ってください。
+> 配信前には [docs/TOS.md](docs/TOS.md) もお読みください。
 
-## 開発
+NicoFlow は YouTube、Google、OBS から承認または提携を受けていません。YouTube
+や OBS のロゴを使用せず、Google ログインや YouTube API キーも要求しません。
+
+## できること
+
+- 現在の OBS シーンに `NicoFlow` ブラウザソースを作成または更新する。
+- 流れるコメント、固定コメント、色指定、スーパーチャットをニコニコ風に描画する。
+- 最後に使用した配信 URL を保存し、次回起動時に自動接続する。
+- OBS を再読み込みせず、速さ、大きさ、密度、透明度、色、フォント、フィルタ、
+  コメント設定を即時反映する。
+- 一時停止ホットキー、トレイ操作、テストコメント、クリア、7 項目の診断を提供する。
+- 受信、送信、フィルタ、ドロップ、OBS 表示、キュー、表示遅延を表示する。
+- ローカルサーバを `127.0.0.1` だけで待ち受ける。
+- テレメトリやクラッシュレポートを送信しない。
+
+## 必要環境
+
+- Windows 10 1809 以降、Windows 11、または macOS 12 以降
+- OBS Studio 28 以降。OBS に含まれるブラウザソースと obs-websocket を使用する。
+- Google ログインなしで閲覧できる、公開中の YouTube Live 配信
+- コメント受信中のインターネット接続
+
+ログイン必須の配信、メンバー限定チャット、VOD リプレイ、公式 Data API モードは
+現在のリリースでは未対応です。
+
+## すぐに使う
+
+1. OBS を起動し、コメントを出したいシーンを開く。
+2. NicoFlow を起動する。
+3. YouTube Live の URL を貼り、`開始` を押す。
+4. 自動設定に成功したら、OBS に `NicoFlow` ブラウザソースができていることを
+   確認する。現在のキャンバスサイズで作成され、位置 `0,0` に置かれる。
+5. 自動設定に失敗したら [docs/OBS.md](docs/OBS.md) を開き、
+   `手動設定用 URL` をコピーして OBS のブラウザソースへ貼る。
+
+ソースは現在のシーンへ追加されます。別のシーンへ切り替えたときにコメントを
+出すには、そのシーンにもソースを追加するか、ソースを含むシーンをネストします。
+
+## 日常の操作
+
+メイン画面では次の操作ができます。
+
+- `開始` / `停止` / `デモ`。`デモ` は 30 秒の決定的なサンプルを流す。
+- `一時停止` / `テスト` / `クリア`
+- 速さ、大きさ、密度、不透明度のスライダー
+- フォント、作者名、縁取り、レーン、色、単色指定
+- スーパーチャット、メンバー通知、コマンド、連投抑制、NG ワード / ユーザー
+- `診断`。インターネット、ページ、継続トークン、1 回のポーリング、フォント、
+  OBS、ローカルポートを確認する。
+- OBS の自動設定、または手動設定用 URL
+
+`Ctrl+Shift+P` または `Cmd+Shift+P` で一時停止 / 再開します。メインウィンドウを
+閉じても NicoFlow はトレイに残ります。トレイメニューから表示、一時停止、
+クリア、終了を選べます。
+
+### コメントコマンド
+
+コマンド解釈は既定でオフです。有効にすると、コメント先頭で次のトークンを
+使用できます。
+
+```text
+/big /small
+/ue /shita /naka
+/red /blue /green /yellow /purple /cyan /white /black
+/color #RRGGBB
+/@8
+```
+
+`/big /red 草` のように組み合わせられます。解釈できないトークンは本文として
+そのまま表示されます。
+
+## ソースからビルド
+
+Rust 1.77 以降と Tauri 2 CLI を用意します。
 
 ```bash
+cargo install tauri-cli --version "^2" --locked
+```
+
+デスクトップアプリをビルドします。
+
+```bash
+cd src-tauri
+cargo tauri build --debug
+```
+
+debug 成果物は `src-tauri/target/debug/bundle/` 以下へ生成されます。配布用の
+release ビルドは次のとおりです。
+
+```bash
+cd src-tauri
+cargo tauri build
+```
+
+`.github/workflows/ci.yml` は、それぞれの GitHub ランナー上で macOS DMG と
+Windows NSIS をネイティブビルドします。署名情報はローカルビルドでは不要ですが、
+信頼できるインストーラを公開する前に必要です。
+[docs/SIGNING.md](docs/SIGNING.md) を参照してください。
+
+## テスト
+
+リポジトリのルートから次を実行します。
+
+```bash
+cd src-tauri
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cd ..
 node --test overlay/
+for file in overlay/*.js web/*.js; do node --check "$file"; done
+```
+
+デスクトップシェルなしでも描画を確認できます。
+
+```bash
 python3 -m http.server 8000
 ```
 
-ブラウザで次の URL を開きます。
-
 - デモ: <http://127.0.0.1:8000/overlay/?demo=1>
-- 性能計測: <http://127.0.0.1:8000/overlay/?bench=1>
+- 描画ベンチマーク: <http://127.0.0.1:8000/overlay/?bench=1>
+
+## インストーラの注意
+
+公開するリリースは署名と公証を行う必要があります。ローカルビルドなど未署名の
+インストーラでは、OS が警告を出す場合があります。
+
+- Windows SmartScreen が不明な発行元の警告を出す場合は、入手元を確認してから
+  `詳細情報`、`実行` を選ぶ。
+- macOS が未署名アプリを止める場合は、信頼できるローカルビルドに限って
+  アプリを右クリックして `開く` を選ぶか、次を実行して quarantine 属性を外す。
+  `xattr -d com.apple.quarantine /Applications/NicoFlow.app`
+- 信頼できない入手元の Gatekeeper を回避しない。
+
+未署名成果物を公式リリースとして公開しないでください。署名と公証の手順は
+[docs/SIGNING.md](docs/SIGNING.md) にあります。
+
+## 設定とプライバシー
+
+NicoFlow は設定とログをユーザーごとのアプリケーションディレクトリへ保存します。
+
+- macOS: `~/Library/Application Support/NicoFlow/config.json`
+- Windows: `%APPDATA%\NicoFlow\config\config.json`
+
+`ログを開く` は設定ファイルと同じ階層の `logs` ディレクトリを開きます。コメント
+本文は既定でログへ書き込みません。公開チャットは表示のためにだけ処理し、アカウント
+連携や分析サービスは提供しません。設定 JSON が壊れている場合は退避ファイルを作り、
+既定値で起動します。
+
+## 文書
+
+- [OBS の設定とトラブルシューティング](docs/OBS.md)
+- [YouTube の利用条件とデータ取扱い](docs/TOS.md)
+- [署名と公証](docs/SIGNING.md)
+- [人間による確認待ち](PENDING_HUMAN.md)
 
 ## ライセンス
 
-MIT
+MIT。[LICENSE](LICENSE) を参照してください。
