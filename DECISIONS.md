@@ -27,4 +27,5 @@
 - リプレイは既存の `connect(url)` IPC を変えず、内部専用 URL `replay:///absolute/path.jsonl` で開始する。設定キーも IPC も増やさず、最後の URL として保存することで自動接続にも同じ経路を使えるため。Windows の絶対パスは `replay://C:/...` として扱う。
 - リプレイ JSONL は 1 行につき `{"offsetMs": 0, "action": {...Innertube action...}}` とし、`offsetMs` は単調増加に限定する。既存の `parse_actions` を再利用し、コメント、スーパーチャット、削除、作者削除を同じ pipeline へ流すため。ファイルは 1 行ずつ読み、長時間分でも全行をメモリへ保持しない。
 - リプレイ由来のコメント ID と作者 ID は既存の `yt:` 接頭辞を `replay:` に置き換える。ライブ source と tombstone / BAN の ID を衝突させず、凍結型の `CommentId` / `AuthorId` の出所接頭辞規則を守るため。
+- 公式 Data API モードは実装しない。API キーの入力・安全な保存、認証方式、クォータ表示のいずれにも凍結済み設定キーがなく、`source.kind` と設定スキーマを変更しない限りユーザーがモードを構成できないため。M6 の任意タスクとして、契約を変えずに提供可能かを照合した結果をここに記録する。
 

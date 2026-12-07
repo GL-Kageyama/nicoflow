@@ -50,3 +50,4 @@
 | 2026-12-08 | 6-1 完了。色の正規化・ティア推定・ピン時間・スクロール前景色・装飾幅を純粋 helper 化し、ピンを専用 flex レイヤーへ移動。`node --test overlay/` は 40 pass / 0 fail。ブラウザで scroll 4 件の背景色、pin 2 枠 + 2 キュー、off 4 件ドロップ、例外 0 を確認。次: 削除 4 箇所と固定帯予約 |
 | 2026-12-08 | 6-2 完了。削除対象収集を pure helper 化し、scroll / queue / pin / pinQueue / fixed を同一経路で除去。削除 ID と BAN 作者の LRU tombstone、hello 反映、known 清理、固定帯の再構築を追加。`node --test overlay/` は 44 pass / 0 fail。ブラウザで `delete` / `deleteAuthor` 後に対象 5 領域と known が空、再受信なし、例外 0 を確認。次: VOD replay source |
 | 2026-12-08 | 6-3 完了。凍結 replay 設定と既存 `connect(url)` を使う JSONL source を追加し、`replay:///...` で時刻順再生、ID 名前空間化、最終 `Ended`、キャンセル、不正行を実装。Rust 95 tests / overlay + helper 45 tests、fmt / clippy / JS syntax 緑。`replay:///...` のブラウザ入力・overflow 0 を確認。debug app 61.00 MiB / DMG 13.87 MiB を再生成。次: 公式 Data API モードの契約照合 |
+| 2026-12-08 | 6-4 / M6 受け入れ完了。公式 Data API は API キー入力・安全な保存、認証、クォータ表示に必要な設定キーが凍結スキーマにないため、契約変更なしでは構成不能と判定し `DECISIONS.md` に記録。M6 の任意項目を自己点検し tag m6。 |
