@@ -1,2 +1,2 @@
-current: M4 / acceptance
-直近メモ: 4-4 完了。opacity / stroke / font の CSS 変数を 350ms 後にプレビューで確認し、単色 #ff6600 の新規コメントも即時反映。次: M4 受け入れ、debug bundle、tag m4。
+current: M5 / task 5-1
+直近メモ: M4 完了（tag m4）。全 SPEC §10 操作、1 秒以内の見た目反映、状態 7 指標、診断 7 項目を確認。次: 配布向け検証・CI・署名手順・ドキュメント・自動更新。
