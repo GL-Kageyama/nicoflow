@@ -1,2 +1,2 @@
-current: M0 / task 0-4
-直近メモ: lane.js と §9.1 の 12 テストが通過。計測・描画へ進む。
+current: M0 / task 0-5
+直近メモ: measure.js の 5 テストを含む 17 テストが通過。DOM 描画へ進む。

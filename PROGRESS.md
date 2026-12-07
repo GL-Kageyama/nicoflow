@@ -5,3 +5,4 @@
 | 2026-12-08 | 仕様書 3 点を精読。M0 の計画を作成。次: 0-1 リポジトリ初期化 |
 | 2026-12-08 | 0-1 完了。README / MIT / .gitignore / Git 初期化。次: 0-2 lane.js |
 | 2026-12-08 | 0-2/0-3 完了。§9.1 の式と 12 ケース。`node --test overlay/` は 12 pass / 0 fail。次: 0-4 measure.js |
+| 2026-12-08 | 0-4 完了。フォント待ち・500 件キャッシュ・絵文字 1em。`node --test overlay/` は 17 pass / 0 fail。次: render / CSS |
