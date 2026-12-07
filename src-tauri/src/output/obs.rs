@@ -261,7 +261,9 @@ impl ObsOutput {
         })?;
 
         let scene_item_count = self.transport.scene_item_count(&scene).await?;
-        let top_index = scene_item_count.saturating_sub(1) as u32;
+        let top_index = top_scene_item_index(scene_item_count).ok_or_else(|| {
+            OutputError::Protocol(format!("{scene} にシーンアイテムがありません"))
+        })?;
         if item.index != top_index {
             self.transport
                 .set_scene_item_index(&scene, item.item_id, top_index)
@@ -682,6 +684,10 @@ fn protocol_error(error: obws::error::Error) -> OutputError {
     OutputError::Protocol(error.to_string())
 }
 
+fn top_scene_item_index(item_count: usize) -> Option<u32> {
+    item_count.checked_sub(1).map(|index| index as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -956,6 +962,14 @@ mod tests {
             "http://127.0.0.1:8787/overlay?token=test".into(),
             transport.clone(),
         )
+    }
+
+    #[test]
+    fn top_index_is_count_minus_one() {
+        assert_eq!(top_scene_item_index(0), None);
+        assert_eq!(top_scene_item_index(1), Some(0));
+        assert_eq!(top_scene_item_index(2), Some(1));
+        assert_eq!(top_scene_item_index(8), Some(7));
     }
 
     fn temp_config(name: &str) -> PathBuf {

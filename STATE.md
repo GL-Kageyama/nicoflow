@@ -1,2 +1,2 @@
-current: M3 / task 3-4
-直近メモ: 3-3 完了。AppState が ObsOutput を保持し、起動時 autoSetup と `obs_setup` IPC を追加。GUI は設定中 / Ready / Manual を表示し、失敗時も URL コピーと再試行を維持。次: scene item index の向きを確定。
+current: M3 / task 3-5
+直近メモ: 3-4 完了。obs-websocket の index 0 = 最背面に従い、最前面をシーンアイテム数 - 1 に固定する純粋テストを追加。実 OBS の目視確認は PENDING_HUMAN。次: port / token 変更時の URL 更新。
