@@ -3,6 +3,7 @@ import { FixedManager } from "./fixed.js";
 import { LaneAllocator } from "./lane.js";
 import { ensureFonts, measureRuns } from "./measure.js";
 import { buildDemoScript, MockSource } from "./mock.js";
+import { pinDurationMs, scrollDecorationWidth } from "./superchat.js";
 import {
   applyStyleVars,
   createCommentEl,
@@ -74,6 +75,7 @@ const preview = query.get("preview") === "1";
 const demoMode = query.get("demo") === "1";
 const benchMode = query.get("bench") === "1";
 const root = document.querySelector("#overlay");
+const pinLayer = document.querySelector("#pin-layer");
 const benchStatus = document.querySelector("#bench-status");
 
 const S = {
@@ -187,7 +189,11 @@ function layoutFor(comment) {
     }
   }
 
-  const width = Math.max(1, measureRuns(comment.runs, fontFor(fontSize)));
+  const textWidth = measureRuns(comment.runs, fontFor(fontSize));
+  const width = Math.max(
+    1,
+    textWidth + scrollDecorationWidth(fontSize, comment, S.cfg.superchat.mode),
+  );
   const span = Math.max(1, Math.round(fontSize / base));
   return { sizePx: fontSize, width, span };
 }
@@ -302,6 +308,7 @@ function spawnScroll(comment, lane, now, layout, duration) {
     fontSize: layout.sizePx,
     showAuthor: S.cfg.overlay.showAuthor,
     overlay: S.cfg.overlay,
+    superchatScroll: Boolean(comment.superchat),
   });
   const y = S.laneOffset + S.lanes.yOf(lane);
   const velocity = (S.W + layout.width) / duration;
@@ -359,36 +366,18 @@ function spawnFixed(comment, pos, now) {
   S.lanes.blockBand(slot.y, slot.h, until);
 }
 
-function pinDuration(comment) {
-  const tiers = {
-    "#1565c0": 1,
-    "#00b8d4": 2,
-    "#00c853": 3,
-    "#ffd600": 4,
-    "#ff6d00": 5,
-    "#d500f9": 6,
-    "#e62117": 7,
-  };
-  const tier = tiers[comment.superchat?.color?.toLowerCase()] ?? 2;
-  return Math.min(6000 + (tier - 1) * 4000, S.cfg.superchat.maxPinMs);
-}
-
 function spawnPins(now) {
   while (
     S.pinQueue.length
-    && S.pins.length < S.cfg.superchat.maxPins
+    && pinLayer.childElementCount < S.cfg.superchat.maxPins
   ) {
     const comment = S.pinQueue.shift();
     const el = createPinEl(comment);
-    const index = S.pins.length;
-    el.style.left = "50%";
-    el.style.top = `${24 + index * Math.min(132, S.H * 0.17)}px`;
-    el.style.transform = "translateX(-50%)";
-    root.appendChild(el);
+    pinLayer.appendChild(el);
     S.pins.push({
       id: comment.id,
       el,
-      until: now + pinDuration(comment),
+      until: now + pinDurationMs(comment.superchat, S.cfg.superchat),
       authorId: comment.author?.id,
     });
   }
@@ -436,6 +425,7 @@ function shiftAll(delta) {
 
 function clearOverlay() {
   root.replaceChildren();
+  pinLayer.replaceChildren();
   S.active.clear();
   S.queue = [];
   S.pins = [];

@@ -1,3 +1,5 @@
+import { pinTextColor } from "./superchat.js";
+
 const ALLOWED_EMOJI_HOSTS = [
   "ggpht.com",
   "googleusercontent.com",
@@ -98,13 +100,19 @@ export function createCommentEl(comment, {
   fontSize = 45,
   showAuthor = "none",
   overlay = {},
+  superchatScroll = false,
 } = {}) {
   const el = document.createElement("div");
-  el.className = "cmt";
+  el.className = superchatScroll ? "cmt superchat-scroll" : "cmt";
   el.style.fontSize = `${fontSize}px`;
   el.style.color = colorOf(comment, overlay);
   el.dataset.id = comment.id;
   el.dataset.author = comment.author?.id ?? "";
+  if (superchatScroll && comment.superchat) {
+    const tierColor = comment.superchat.color || "#1565c0";
+    el.style.setProperty("--tier-color", tierColor);
+    el.style.setProperty("--tier-foreground", pinTextColor(tierColor));
+  }
 
   if (showAuthor === "prefix") {
     const author = document.createElement("span");
@@ -141,7 +149,9 @@ export function createPinEl(comment) {
   card.className = "superchat";
   card.dataset.id = comment.id;
   card.dataset.author = comment.author?.id ?? "";
-  card.style.setProperty("--tier-color", comment.superchat?.color || "#1565c0");
+  const tierColor = comment.superchat?.color || "#1565c0";
+  card.style.setProperty("--tier-color", tierColor);
+  card.style.setProperty("--tier-foreground", pinTextColor(tierColor));
 
   const header = document.createElement("div");
   header.className = "superchat-header";

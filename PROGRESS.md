@@ -47,3 +47,4 @@
 | 2026-12-08 | 5-5 完了。README を実装済み機能・必要環境・ビルド・操作・配布注意へ刷新し、`docs/OBS.md` の自動 / 手動設定と `docs/TOS.md` の Innertube・データ取扱い・第三者サービス注意を追加。次: 自動更新 |
 | 2026-12-08 | 5-6 完了。updater 2.12.0 固定、build 時 endpoint / 公開鍵、24 時間 gate、Live 中拒否、保留通知、更新ダイアログ、署名済みリリース候補 workflow、`latest.json` 生成、鍵運用文書を追加。Rust 89 tests / overlay + helper 37 tests / fmt / clippy / JS / YAML / JSON clean。使い捨て鍵で `.app.tar.gz` 14.26 MiB + `.sig` 生成、960×720 / 720×540 のダイアログ表示、更新 plugin 有効 app の起動を確認。次: 最終 debug bundle |
 | 2026-12-08 | 5-7 / M5 受け入れ完了。通常設定の `cargo tauri build --debug` で未署名 `.app` 60.73 MiB / `.dmg` 13.80 MiB を生成し、実アプリ起動と `/healthz` を確認。CI、署名手順、利用文書、自動更新設定、ローカル配布物の必須条件を自己点検。次: 資格情報保有者が署名・Release・実更新を確認（M6 未着手） |
+| 2026-12-08 | 6-1 完了。色の正規化・ティア推定・ピン時間・スクロール前景色・装飾幅を純粋 helper 化し、ピンを専用 flex レイヤーへ移動。`node --test overlay/` は 40 pass / 0 fail。ブラウザで scroll 4 件の背景色、pin 2 枠 + 2 キュー、off 4 件ドロップ、例外 0 を確認。次: 削除 4 箇所と固定帯予約 |

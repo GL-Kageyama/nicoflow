@@ -1,2 +1,2 @@
-current: M5 / complete
-直近メモ: 5-7 と M5 受け入れ完了。通常 debug `.app` 60.73 MiB / `.dmg` 13.80 MiB、起動・healthz 成功。実署名・公証、CI 実走、Windows 実機、Release 公開、実更新は `PENDING_HUMAN.md`。M6 は未着手。
+current: M6 任意 / task 6-2
+直近メモ: 6-1 完了。ティア色 helper、色付きスクロール、flex ピン枠、上限・キューの実ブラウザ確認済み。次: delete / deleteAuthor の 4 箇所と固定帯予約の解放を検証する。
