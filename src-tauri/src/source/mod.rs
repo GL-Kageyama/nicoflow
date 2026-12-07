@@ -99,6 +99,10 @@ pub fn start_mock(state: &Arc<AppState>) {
     );
 }
 
+pub fn extract_video_id_candidate(input: &str) -> Result<String, SourceError> {
+    innertube::extract_video_id(input)
+}
+
 #[derive(Debug, Error)]
 pub enum SourceError {
     #[error("invalid video id")]

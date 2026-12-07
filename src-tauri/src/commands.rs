@@ -5,6 +5,7 @@ use serde_json::Value;
 use tauri::State;
 
 use crate::config::{self, Config, FieldError};
+use crate::doctor::{self, Check};
 use crate::source;
 use crate::state::{
     now_ms, AppState, Author, ChatComment, ConnStatus, Event, MessageKind, ObsSnapshot, Run,
@@ -109,6 +110,11 @@ pub async fn disconnect(state: State<'_, Arc<AppState>>) -> Result<(), String> {
 #[tauri::command]
 pub async fn get_status(state: State<'_, Arc<AppState>>) -> Result<StatusSnapshot, String> {
     Ok(status_snapshot(&state))
+}
+
+#[tauri::command]
+pub async fn run_diagnostics(state: State<'_, Arc<AppState>>) -> Result<Vec<Check>, String> {
+    Ok(doctor::run(&state).await)
 }
 
 #[tauri::command]

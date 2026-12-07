@@ -7,4 +7,5 @@
 - キャンセルは承認済みクレートだけで構成するため `Arc<AtomicBool>` と短周期の非同期待機で実装した。`tokio-util` の追加を避けつつ、resolve / poll / backoff の各待機中に停止できる。
 - コマンドの最終描画判断は overlay の既存決定論的パーサに残した。凍結された `ChatComment` / WS 契約には `CommandSpec` フィールドがなく、サーバで本文を書き換えると元のコマンド情報と runs が失われるため。Rust pipeline は同じ構文を検証し、コマンドだけの空本文を除外する。
 - GUI のデモ開始は凍結された `connect(url)` IPC を維持し、内部専用 URL `mock://demo` で mock source を選択する。native preview は server mock を WS で受け取るため `demo=1` を外し、ブラウザ fallback のみ従来の local demo を使う。
+- doctor のフォント判定は Rust ではなく GUI が `FontFaceSet` を調べて結果を差し替える。WebView のフォント状態は Rust から観測できず、推測で成功扱いにすると診断の意味がなくなるため。
 

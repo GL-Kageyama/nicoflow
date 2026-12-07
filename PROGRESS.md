@@ -25,3 +25,4 @@
 | 2026-12-08 | 2-2 完了。URL 抽出、live_chat resolve、継続トークン poll、再解決、キャンセル、指数バックオフ、解析失敗 3 回リトライ、任意の実配信 1 poll を実装。innertube 5 pass / 0 fail、clippy clean。次: pipeline |
 | 2026-12-08 | 2-3 完了。指定順の tombstone / BAN / システム通知 / 長さ / NG / 連投とコマンド body 検証を実装。pipeline 17 pass / 0 fail、clippy clean。次: server mock source |
 | 2026-12-08 | 2-4 完了。30 秒・60 件・スパチャ 3 件の Server Mock、GUI デモボタン、source → pipeline → hub のセッション経路を実装。source 18 pass、overlay 36 pass、JS syntax / clippy clean。次: doctor |
+| 2026-12-08 | 2-5 完了。インターネット / ページ / 継続トークン / 1 poll / フォント / OBS / ローカルポートの 7 項目と GUI 診断一覧を実装。doctor 2 pass、ブラウザ描画・コンソールエラーなし、clippy clean。次: 状態遷移 |

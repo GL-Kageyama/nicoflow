@@ -126,6 +126,11 @@ const elements = {
   ngUsers: document.querySelector("#ng-users"),
   ngCount: document.querySelector("#ng-count"),
   saveNgButton: document.querySelector("#save-ng-button"),
+  diagnosticsPanel: document.querySelector("#diagnostics-panel"),
+  diagnosticsSummary: document.querySelector("#diagnostics-summary"),
+  diagnosticsMessage: document.querySelector("#diagnostics-message"),
+  diagnosticsList: document.querySelector("#diagnostics-list"),
+  runDiagnosticsButton: document.querySelector("#run-diagnostics-button"),
   obsMessage: document.querySelector("#obs-message"),
   obsSetupButton: document.querySelector("#obs-setup-button"),
   manualUrl: document.querySelector("#manual-overlay-url"),
@@ -221,9 +226,65 @@ async function invoke(command, args = {}) {
       return null;
     case "obs_manual_url":
       return fallback.manualUrl;
+    case "run_diagnostics":
+      return fallbackDiagnostics();
     default:
       throw new Error(`${command} は現在の段階では利用できません`);
   }
+}
+
+function fallbackDiagnostics() {
+  return [
+    {
+      id: "internet",
+      label: "インターネット接続",
+      ok: false,
+      message: "アプリ内で実行してください。",
+      action: null,
+    },
+    {
+      id: "youtubePage",
+      label: "YouTube ページ取得",
+      ok: false,
+      message: "配信 URL を設定してください。",
+      action: { id: "focus-url", label: "URL を入力" },
+    },
+    {
+      id: "continuation",
+      label: "チャット継続トークン抽出",
+      ok: false,
+      message: "ページ取得後に確認します。",
+      action: null,
+    },
+    {
+      id: "poll",
+      label: "ポーリング 1 回",
+      ok: false,
+      message: "継続トークン取得後に確認します。",
+      action: null,
+    },
+    {
+      id: "font",
+      label: "フォント読み込み",
+      ok: false,
+      message: "WebView 側で確認します。",
+      action: { id: "focus-font", label: "フォント設定" },
+    },
+    {
+      id: "obs",
+      label: "OBS 接続 / シーン取得",
+      ok: false,
+      message: "OBS 連携は M3 で確認します。",
+      action: { id: "obs-help", label: "OBS の準備" },
+    },
+    {
+      id: "port",
+      label: "ローカルサーバ待受",
+      ok: false,
+      message: "アプリ内で実行してください。",
+      action: null,
+    },
+  ];
 }
 
 function showToast(message, isError = false) {
@@ -569,6 +630,118 @@ async function startMockDemo() {
   }
 }
 
+async function inspectFont() {
+  const family = "M PLUS 1p";
+  try {
+    await Promise.race([
+      document.fonts.load(`700 16px "${family}"`),
+      new Promise((resolve) => window.setTimeout(resolve, 1500)),
+    ]);
+    const loaded = [...document.fonts].some(
+      (face) =>
+        face.family.replace(/^"|"$/g, "") === family && face.status === "loaded",
+    );
+    return {
+      id: "font",
+      label: "フォント読み込み",
+      ok: loaded,
+      message: loaded
+        ? `${family} を読み込めました。`
+        : `${family} を読み込めませんでした。システムフォントで表示します。`,
+      action: loaded ? null : { id: "focus-font", label: "フォント設定" },
+    };
+  } catch (error) {
+    return {
+      id: "font",
+      label: "フォント読み込み",
+      ok: false,
+      message: `フォント確認に失敗しました: ${errorText(error)}`,
+      action: { id: "focus-font", label: "フォント設定" },
+    };
+  }
+}
+
+function runCheckAction(action) {
+  switch (action) {
+    case "focus-url":
+      elements.diagnosticsPanel.open = false;
+      elements.sourceUrl.focus();
+      elements.sourceUrl.scrollIntoView({ block: "center" });
+      break;
+    case "focus-font":
+      elements.diagnosticsPanel.open = false;
+      elements.fontFamily.focus();
+      elements.fontFamily.scrollIntoView({ block: "center" });
+      break;
+    case "obs-help":
+      elements.diagnosticsPanel.open = false;
+      elements.obsMessage.scrollIntoView({ block: "center" });
+      showToast("OBS 28 以降で WebSocket を有効にしてください");
+      break;
+    case "retry":
+      runDiagnostics();
+      break;
+    default:
+      break;
+  }
+}
+
+function renderDiagnostics(checks) {
+  elements.diagnosticsList.replaceChildren();
+  for (const check of checks) {
+    const item = document.createElement("li");
+    item.className = check.ok ? "check-item pass" : "check-item fail";
+
+    const state = document.createElement("span");
+    state.className = "check-state";
+    state.textContent = check.ok ? "OK" : "要確認";
+
+    const copy = document.createElement("div");
+    const label = document.createElement("strong");
+    label.textContent = check.label;
+    const message = document.createElement("span");
+    message.textContent = check.message;
+    copy.append(label, message);
+
+    item.append(state, copy);
+    if (check.action) {
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "button quiet";
+      action.textContent = check.action.label;
+      action.addEventListener("click", () => runCheckAction(check.action.id));
+      item.append(action);
+    }
+    elements.diagnosticsList.append(item);
+  }
+  const passed = checks.filter((check) => check.ok).length;
+  elements.diagnosticsSummary.textContent = `${passed}/${checks.length} OK`;
+  elements.diagnosticsMessage.textContent =
+    passed === checks.length
+      ? "すべての項目を確認できました。"
+      : "要確認の項目を上から確認してください。";
+}
+
+async function runDiagnostics() {
+  elements.runDiagnosticsButton.disabled = true;
+  elements.diagnosticsSummary.textContent = "確認中";
+  elements.diagnosticsMessage.textContent = "処理を確認しています。";
+  elements.diagnosticsList.replaceChildren();
+  try {
+    const backendChecks = await invoke("run_diagnostics");
+    const fontCheck = await inspectFont();
+    const checks = backendChecks.filter((check) => check.id !== "font");
+    const fontIndex = Math.min(4, checks.length);
+    checks.splice(fontIndex, 0, fontCheck);
+    renderDiagnostics(checks);
+  } catch (error) {
+    elements.diagnosticsSummary.textContent = "失敗";
+    elements.diagnosticsMessage.textContent = errorText(error);
+  } finally {
+    elements.runDiagnosticsButton.disabled = false;
+  }
+}
+
 function bindRange(element, createPatch) {
   element.addEventListener("input", () => {
     queuePatch(createPatch(element.value));
@@ -628,6 +801,7 @@ function bindEvents() {
   elements.testForm.addEventListener("submit", sendTestComment);
   elements.clearButton.addEventListener("click", clearOverlay);
   elements.saveNgButton.addEventListener("click", saveNgSettings);
+  elements.runDiagnosticsButton.addEventListener("click", runDiagnostics);
   elements.copyUrlButton.addEventListener("click", copyManualUrl);
   elements.connectButton.addEventListener("click", connectSource);
   elements.disconnectButton.addEventListener("click", disconnectSource);

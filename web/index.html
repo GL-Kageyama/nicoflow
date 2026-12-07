@@ -239,6 +239,23 @@
           </div>
         </details>
 
+        <details id="diagnostics-panel" class="settings-panel diagnostics-panel">
+          <summary>
+            <span>診断</span>
+            <span id="diagnostics-summary" class="summary-note">未実行</span>
+          </summary>
+          <div class="diagnostics-body">
+            <div class="diagnostics-toolbar">
+              <div>
+                <strong>接続と取得の状態を確認</strong>
+                <p id="diagnostics-message">7 項目を順番に確認します。</p>
+              </div>
+              <button id="run-diagnostics-button" class="button quiet" type="button">診断を実行</button>
+            </div>
+            <ul id="diagnostics-list" class="check-list" aria-live="polite"></ul>
+          </div>
+        </details>
+
         <section class="obs-section" aria-labelledby="obs-heading">
           <div class="section-heading compact-heading">
             <div>
