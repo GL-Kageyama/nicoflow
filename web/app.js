@@ -286,8 +286,8 @@ function fallbackDiagnostics() {
       id: "obs",
       label: "OBS 接続 / シーン取得",
       ok: false,
-      message: "OBS 連携は M3 で確認します。",
-      action: { id: "obs-help", label: "OBS の準備" },
+      message: "OBS を起動し、websocket の設定を確認してください。",
+      action: { id: "obs-setup", label: "OBS に追加" },
     },
     {
       id: "port",
@@ -734,7 +734,7 @@ async function inspectFont() {
   }
 }
 
-function runCheckAction(action) {
+async function runCheckAction(action) {
   switch (action) {
     case "focus-url":
       elements.diagnosticsPanel.open = false;
@@ -746,13 +746,13 @@ function runCheckAction(action) {
       elements.fontFamily.focus();
       elements.fontFamily.scrollIntoView({ block: "center" });
       break;
-    case "obs-help":
-      elements.diagnosticsPanel.open = false;
-      elements.obsMessage.scrollIntoView({ block: "center" });
-      showToast("OBS 28 以降で WebSocket を有効にしてください");
+    case "obs-setup":
+      elements.diagnosticsPanel.open = true;
+      await setupObs();
+      await runDiagnostics();
       break;
     case "retry":
-      runDiagnostics();
+      await runDiagnostics();
       break;
     default:
       break;
@@ -782,7 +782,11 @@ function renderDiagnostics(checks) {
       action.type = "button";
       action.className = "button quiet";
       action.textContent = check.action.label;
-      action.addEventListener("click", () => runCheckAction(check.action.id));
+      action.addEventListener("click", () => {
+        runCheckAction(check.action.id).catch((error) => {
+          showToast(errorText(error), true);
+        });
+      });
       item.append(action);
     }
     elements.diagnosticsList.append(item);

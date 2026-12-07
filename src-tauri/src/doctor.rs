@@ -5,7 +5,7 @@ use reqwest::{Client, StatusCode};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::output::obs as obs_output;
+use crate::output::Output;
 use crate::source::extract_video_id_candidate;
 use crate::source::innertube::USER_AGENT;
 use crate::source::parse::{
@@ -92,7 +92,7 @@ async fn run_with(state: &Arc<AppState>, endpoints: Endpoints) -> Vec<Check> {
                 None,
             ),
             font_placeholder(),
-            check_obs(),
+            check_obs(state).await,
             check_local_port(&client, state.port()).await,
         ];
     }
@@ -173,7 +173,7 @@ async fn run_with(state: &Arc<AppState>, endpoints: Endpoints) -> Vec<Check> {
         continuation_check,
         poll_check,
         font_placeholder(),
-        check_obs(),
+        check_obs(state).await,
         check_local_port(&client, state.port()).await,
     ]
 }
@@ -316,38 +316,21 @@ fn font_placeholder() -> Check {
     )
 }
 
-fn check_obs() -> Check {
-    let Some(path) = obs_output::config_path() else {
-        return Check::fail(
-            "obs",
-            "OBS 接続 / シーン取得",
-            "OBS の設定場所を特定できませんでした。",
-            Some(action("obs-help", "OBS の準備")),
-        );
-    };
-    if !path.exists() {
-        return Check::fail(
-            "obs",
-            "OBS 接続 / シーン取得",
-            "OBS の websocket 設定が見つかりません。OBS 28 以降で有効にしてください。",
-            Some(action("obs-help", "OBS の準備")),
-        );
-    }
-    match obs_output::detect_credentials_from(&path) {
-        Ok(credentials) => Check::fail(
+async fn check_obs(state: &Arc<AppState>) -> Check {
+    match state.obs.ensure().await {
+        Ok(result) => Check::pass(
             "obs",
             "OBS 接続 / シーン取得",
             format!(
-                "OBS websocket 設定を検出しました（127.0.0.1:{}）。「OBS に追加」で接続を確認します。",
-                credentials.port
+                "{} のブラウザソース {} を確認しました。",
+                result.scene, result.source_name
             ),
-            Some(action("obs-help", "OBS の準備")),
         ),
         Err(error) => Check::fail(
             "obs",
             "OBS 接続 / シーン取得",
             error.reason(),
-            Some(action("obs-help", "OBS の準備")),
+            Some(action("obs-setup", "OBS に追加")),
         ),
     }
 }
@@ -452,6 +435,11 @@ mod tests {
         assert!(checks[2].ok);
         assert!(checks[3].ok);
         assert!(!checks[4].ok);
+        assert!(!checks[5].ok);
+        assert!(checks[5]
+            .action
+            .as_ref()
+            .is_some_and(|action| action.id == "obs-setup"));
         assert!(checks[6].ok);
         task.abort();
     }
