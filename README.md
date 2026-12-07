@@ -1,142 +1,95 @@
 # NicoFlow
 
-YouTube Live のコメントを、OBS のブラウザソース上でニコニコ風に流す Windows /
-macOS 向けデスクトップアプリです。OBS を起動して NicoFlow に配信 URL を貼ると、
-アプリ内プレビューと OBS 出力が同じ描画コードでコメントを表示します。
+YouTube Live のコメントを、OBS のブラウザソース上でニコニコ風に流す
+Windows / macOS 向けデスクトップアプリです。配信 URL を貼るだけで、自動設定に
+対応した OBS シーンへコメント用ソースを追加できます。
 
-> **重要:** 現在の NicoFlow は、YouTube Web クライアントの Innertube
-> エンドポイントから公開チャットを取得します。これは公式に文書化された API
-> ではなく、YouTube の利用条件と衝突する可能性や、予告なく利用できなくなる
-> 可能性があります。利用時点の条件を確認し、判断と責任は配信者が負ってください。
-> 配信前には [docs/TOS.md](docs/TOS.md) もお読みください。
+![NicoFlow のメイン画面](docs/images/main-window.png)
 
-NicoFlow は YouTube、Google、OBS から承認または提携を受けていません。YouTube
-や OBS のロゴを使用せず、Google ログインや YouTube API キーも要求しません。
+> **注意:** NicoFlow は YouTube Web クライアントの Innertube エンドポイントから
+> 公開チャットを取得します。これは公式に文書化された API ではありません。
+> YouTube の利用条件と衝突する可能性や、予告なく利用できなくなる可能性があります。
+> 配信前に [利用条件とデータ取扱い](docs/TOS.md) を確認してください。
 
-## できること
+NicoFlow は YouTube、Google、OBS から承認または提携を受けていません。
 
-- 現在の OBS シーンに `NicoFlow` ブラウザソースを作成または更新する。
-- 流れるコメント、固定コメント、色指定、スーパーチャットをニコニコ風に描画する。
-- 保存済みの JSONL チャットを、記録した時刻に合わせてネットワークなしで再生する。
-- 最後に使用した配信 URL を保存し、次回起動時に自動接続する。
-- OBS を再読み込みせず、速さ、大きさ、密度、透明度、色、フォント、フィルタ、
-  コメント設定を即時反映する。
-- 一時停止ホットキー、トレイ操作、テストコメント、クリア、7 項目の診断を提供する。
-- 受信、送信、フィルタ、ドロップ、OBS 表示、キュー、表示遅延を表示する。
-- ローカルサーバを `127.0.0.1` だけで待ち受ける。
-- 署名済みリリースでは、起動時に 1 日 1 回だけ更新を確認する。
-- テレメトリやクラッシュレポートを送信しない。
+## 特長
+
+- YouTube Live のコメントを、固定コメントやスーパーチャットを含めて描画する
+- OBS の現在のシーンへブラウザソースを自動作成する
+- アプリ内プレビューと OBS 出力で同じ描画コードを使う
+- 速さ、文字サイズ、密度、透明度、色、フォントなどを再読み込みなしで変更する
+- NG ワード、NG ユーザー、連投抑制、コメントコマンドに対応する
+- 保存済みの JSONL チャットをネットワークなしで再生する
+- 一時停止、テストコメント、クリア、診断、トレイ操作を用意する
+- テレメトリやクラッシュレポートを送信しない
 
 ## 必要環境
 
 - Windows 10 1809 以降、Windows 11、または macOS 12 以降
-- OBS Studio 28 以降。OBS に含まれるブラウザソースと obs-websocket を使用する。
-- Google ログインなしで閲覧できる、公開中の YouTube Live 配信
+- OBS Studio 28 以降
+- ログインなしで閲覧できる公開中の YouTube Live 配信
 - コメント受信中のインターネット接続
 
-ログイン必須の配信、メンバー限定チャット、公式 Data API モードは現在のリリース
-では未対応です。YouTube の VOD を自動取得する機能もありません。保存済みチャットは
-ローカルのリプレイファイルとして再生できます。
+ログイン必須の配信、メンバー限定チャット、VOD の自動取得、公式 Data API
+モードには対応していません。保存済みチャットはローカルのリプレイ機能で再生できます。
 
-## すぐに使う
+## はじめかた
 
-1. OBS を起動し、コメントを出したいシーンを開く。
-2. NicoFlow を起動する。
-3. YouTube Live の URL を貼り、`開始` を押す。
-4. 自動設定に成功したら、OBS に `NicoFlow` ブラウザソースができていることを
-   確認する。現在のキャンバスサイズで作成され、位置 `0,0` に置かれる。
-5. 自動設定に失敗したら [docs/OBS.md](docs/OBS.md) を開き、
-   `手動設定用 URL` をコピーして OBS のブラウザソースへ貼る。
+1. OBS を起動し、コメントを表示するシーンを開きます。
+2. NicoFlow を起動し、`配信 / リプレイ URL` に公開中の YouTube Live URL を貼ります。
+3. `開始` を押します。
+4. OBS に `NicoFlow` ブラウザソースが作成されたことを確認します。
 
-ソースは現在のシーンへ追加されます。別のシーンへ切り替えたときにコメントを
-出すには、そのシーンにもソースを追加するか、ソースを含むシーンをネストします。
+自動設定に失敗した場合は、`手動設定用 URL` を OBS のブラウザソースへ貼ってください。
+初回起動から OBS 設定までの詳細は [導入ガイド](docs/GETTING_STARTED.md) にあります。
 
-## 日常の操作
+動作確認だけを行う場合は `デモ` を押します。30 秒間、サンプルコメントが
+アプリ内プレビューへ流れます。
 
-メイン画面では次の操作ができます。
+## インストール
 
-- `開始` / `停止` / `デモ`。`デモ` は 30 秒の決定的なサンプルを流す。
-- `一時停止` / `テスト` / `クリア`
-- 速さ、大きさ、密度、不透明度のスライダー
-- フォント、作者名、縁取り、レーン、色、単色指定
-- スーパーチャット、メンバー通知、コマンド、連投抑制、NG ワード / ユーザー
-- `診断`。インターネット、ページ、継続トークン、1 回のポーリング、フォント、
-  OBS、ローカルポートを確認する。
-- OBS の自動設定、または手動設定用 URL
+現在、GitHub Releases で公開済みのインストーラはありません。現時点では
+[ソースからビルド](docs/GETTING_STARTED.md#ソースからビルド) するか、リポジトリの
+GitHub Actions で生成された未署名のビルド成果物を使用してください。
 
-`Ctrl+Shift+P` または `Cmd+Shift+P` で一時停止 / 再開します。メインウィンドウを
-閉じても NicoFlow はトレイに残ります。トレイメニューから表示、一時停止、
-クリア、終了を選べます。
+macOS の DMG と Windows の NSIS インストーラを配布する場合は、原則として
+コード署名と公証が必要です。未署名の成果物では Gatekeeper または SmartScreen の
+警告が表示されることがあります。信頼できない入手元の警告を回避しないでください。
 
-### 保存済みチャットのリプレイ
+## 画面と操作
 
-URL 欄へ `replay:///絶対パス/chat.jsonl` を入力して `開始` を押すと、ローカルの
-JSONL を先頭から再生し、最後の行の後に `配信終了` へ移ります。ファイルを開く以外の
-ネットワークアクセスは行いません。Windows では
-`replay://C:/Users/name/chat.jsonl` のように指定できます。
+`配信 / リプレイ URL` では、YouTube Live の開始・停止とローカルリプレイを
+切り替えます。右側の `流し方` で速さ、大きさ、密度、不透明度を調整できます。
 
-各行は `offsetMs` と Innertube の action を持つ JSON オブジェクトです。途中の空行は
-無視され、`offsetMs` は増加している必要があります。
+![デモコメントを表示したプレビュー](docs/images/comment-overlay.png)
 
-```json
-{"offsetMs":0,"action":{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"message-1","authorExternalChannelId":"viewer-1","authorName":{"simpleText":"みかん"},"message":{"runs":[{"text":"こんにちは"}]}}}}}}
-{"offsetMs":1200,"action":{"markChatItemAsDeletedAction":{"targetItemId":"message-1"}}}
-```
+詳細設定、コマンド、リプレイ JSONL、診断、トレイ操作については
+[使い方](docs/USAGE.md) を参照してください。
 
-`testdata/replay_chat.jsonl` に、通常コメント、スーパーチャット、削除、終了を含む
-短い例があります。リプレイ由来のコメント ID と作者 ID には `replay:` が付きます。
+## ドキュメント
 
-### コメントコマンド
+| やりたいこと | ドキュメント |
+|---|---|
+| インストールして最初の配信に接続する | [導入ガイド](docs/GETTING_STARTED.md) |
+| 日常の操作と設定項目を確認する | [使い方](docs/USAGE.md) |
+| OBS の自動設定・手動設定を確認する | [OBS の設定](docs/OBS.md) |
+| 表示や接続の問題を解決する | [トラブルシューティング](docs/TROUBLESHOOTING.md) |
+| YouTube の利用条件とデータ取扱いを確認する | [利用条件とデータ取扱い](docs/TOS.md) |
+| 署名済みインストーラを作る | [署名と公証](docs/SIGNING.md) |
+| 自動更新を配布する | [自動更新と署名鍵の運用](docs/UPDATER.md) |
 
-コマンド解釈は既定でオフです。有効にすると、コメント先頭で次のトークンを
-使用できます。
+## 開発
 
-```text
-/big /small
-/ue /shita /naka
-/red /blue /green /yellow /purple /cyan /white /black
-/color #RRGGBB
-/@8
-```
-
-`/big /red 草` のように組み合わせられます。解釈できないトークンは本文として
-そのまま表示されます。
-
-## ソースからビルド
-
-Rust 1.77 以降と Tauri 2 CLI を用意します。
+Rust 1.77 以降と Tauri 2 CLI が必要です。テストには Node.js 20 以降も使用します。
 
 ```bash
 cargo install tauri-cli --version "^2" --locked
-```
-
-デスクトップアプリをビルドします。
-
-```bash
 cd src-tauri
-cargo tauri build --debug
+cargo tauri dev
 ```
 
-debug 成果物は `src-tauri/target/debug/bundle/` 以下へ生成されます。配布用の
-release ビルドは次のとおりです。
-
-```bash
-cd src-tauri
-cargo tauri build
-```
-
-`.github/workflows/ci.yml` は、それぞれの GitHub ランナー上で macOS DMG と
-Windows NSIS をネイティブビルドします。署名情報はローカルビルドでは不要ですが、
-信頼できるインストーラを公開する前に必要です。
-[docs/SIGNING.md](docs/SIGNING.md) を参照してください。
-
-署名済みの更新配布では `.github/workflows/release-updater.yml` を使い、
-`latest.json` と updater artifact を生成します。鍵、GitHub 変数、Release の公開順序は
-[docs/UPDATER.md](docs/UPDATER.md) にあります。
-
-## テスト
-
-リポジトリのルートから次を実行します。
+主要な検証コマンドは次のとおりです。
 
 ```bash
 cd src-tauri
@@ -144,54 +97,20 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cd ..
-node --test overlay/
+node --test overlay/ scripts/
 for file in overlay/*.js web/*.js; do node --check "$file"; done
 ```
 
-デスクトップシェルなしでも描画を確認できます。
+プラットフォーム別の前提条件、debug / release ビルド、成果物の場所は
+[導入ガイド](docs/GETTING_STARTED.md#ソースからビルド) にまとめています。
 
-```bash
-python3 -m http.server 8000
-```
+## プライバシー
 
-- デモ: <http://127.0.0.1:8000/overlay/?demo=1>
-- 描画ベンチマーク: <http://127.0.0.1:8000/overlay/?bench=1>
-
-## インストーラの注意
-
-公開するリリースは署名と公証を行う必要があります。ローカルビルドなど未署名の
-インストーラでは、OS が警告を出す場合があります。
-
-- Windows SmartScreen が不明な発行元の警告を出す場合は、入手元を確認してから
-  `詳細情報`、`実行` を選ぶ。
-- macOS が未署名アプリを止める場合は、信頼できるローカルビルドに限って
-  アプリを右クリックして `開く` を選ぶか、次を実行して quarantine 属性を外す。
-  `xattr -d com.apple.quarantine /Applications/NicoFlow.app`
-- 信頼できない入手元の Gatekeeper を回避しない。
-
-未署名成果物を公式リリースとして公開しないでください。署名と公証の手順は
-[docs/SIGNING.md](docs/SIGNING.md) にあります。
-
-## 設定とプライバシー
-
-NicoFlow は設定とログをユーザーごとのアプリケーションディレクトリへ保存します。
-
-- macOS: `~/Library/Application Support/NicoFlow/config.json`
-- Windows: `%APPDATA%\NicoFlow\config\config.json`
-
-`ログを開く` は設定ファイルと同じ階層の `logs` ディレクトリを開きます。コメント
-本文は既定でログへ書き込みません。公開チャットは表示のためにだけ処理し、アカウント
-連携や分析サービスは提供しません。設定 JSON が壊れている場合は退避ファイルを作り、
-既定値で起動します。
-
-## 文書
-
-- [OBS の設定とトラブルシューティング](docs/OBS.md)
-- [YouTube の利用条件とデータ取扱い](docs/TOS.md)
-- [署名と公証](docs/SIGNING.md)
-- [自動更新と署名鍵の運用](docs/UPDATER.md)
-- [人間による確認待ち](PENDING_HUMAN.md)
+設定とログはユーザーごとのアプリケーションディレクトリへ保存します。コメント本文は
+既定でログへ書き込みません。公開チャットは表示のためにだけ処理し、アカウント連携や
+分析サービスは提供しません。詳しくは [利用条件とデータ取扱い](docs/TOS.md) を
+参照してください。
 
 ## ライセンス
 
-MIT。[LICENSE](LICENSE) を参照してください。
+MIT License。[LICENSE](LICENSE) を参照してください。
