@@ -27,3 +27,4 @@
 | 2026-12-08 | 2-4 完了。30 秒・60 件・スパチャ 3 件の Server Mock、GUI デモボタン、source → pipeline → hub のセッション経路を実装。source 18 pass、overlay 36 pass、JS syntax / clippy clean。次: doctor |
 | 2026-12-08 | 2-5 完了。インターネット / ページ / 継続トークン / 1 poll / フォント / OBS / ローカルポートの 7 項目と GUI 診断一覧を実装。doctor 2 pass、ブラウザ描画・コンソールエラーなし、clippy clean。次: 状態遷移 |
 | 2026-12-08 | 2-6 完了。WaitingForStart / Live / Reconnecting / Ended、自動接続、入力エラー、80〜120% ジッタ付き 60 秒上限バックオフを実装。ネイティブ overlay の静的資産経路を修正し、実 `.app` でデモコメント表示・WS clients=1・診断 2/7 OK を確認。Rust 64 / overlay 36 / fmt / clippy clean、debug `.app` 50.81 MiB / `.dmg` 11.61 MiB。次: M2 受け入れ |
+| 2026-12-08 | 3-1 完了。`output/` の Output / ObsTransport 抽象、実 obws adapter、インメモリ OBS mock を追加。ソース作成、URL のみ更新、シーン未配置、2 回目 no-op の 6 tests / 0 fail、clippy clean。次: 3-2 websocket 設定検出 |
