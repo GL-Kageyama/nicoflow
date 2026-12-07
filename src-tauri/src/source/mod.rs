@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::{path::Path, path::PathBuf};
 
 use async_trait::async_trait;
 use thiserror::Error;
@@ -12,6 +13,7 @@ use crate::state::{AppState, ConnStatus, Event, Session};
 pub mod innertube;
 pub mod mock;
 pub mod parse;
+pub mod replay;
 
 #[async_trait]
 pub trait Source: Send + 'static {
@@ -116,6 +118,9 @@ pub fn start_mock(state: &Arc<AppState>) {
 
 pub fn connect_url(state: &Arc<AppState>, url: &str) -> Result<(), SourceError> {
     let url = url.trim();
+    if url.starts_with("replay://") {
+        return connect_replay_url(state, url);
+    }
     let video_id = match innertube::extract_video_id(url) {
         Ok(video_id) => video_id,
         Err(error) => {
@@ -127,6 +132,7 @@ pub fn connect_url(state: &Arc<AppState>, url: &str) -> Result<(), SourceError> 
     let mut config = (*state.config()).clone();
     config.source.kind = config::SourceKind::Innertube;
     config.source.url = url.to_owned();
+    config.source.replay_path = None;
     if let Err(error) = config::save_to(&state.config_path, &config) {
         tracing::warn!(%error, "connected source URL could not be persisted");
     }
@@ -141,6 +147,45 @@ pub fn connect_url(state: &Arc<AppState>, url: &str) -> Result<(), SourceError> 
         url.to_owned(),
     );
     Ok(())
+}
+
+fn connect_replay_url(state: &Arc<AppState>, url: &str) -> Result<(), SourceError> {
+    let path = url
+        .strip_prefix("replay://")
+        .filter(|path| !path.trim().is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| SourceError::Replay("replay URL is missing a file path".into()))?;
+    connect_replay(state, path)
+}
+
+pub fn connect_replay(state: &Arc<AppState>, path: PathBuf) -> Result<(), SourceError> {
+    let path_text = path
+        .to_str()
+        .ok_or_else(|| SourceError::Replay("replay path is not valid UTF-8".into()))?
+        .to_owned();
+    let display_url = replay_url(Path::new(&path_text));
+    let mut config = (*state.config()).clone();
+    config.source.kind = config::SourceKind::Replay;
+    config.source.url = display_url.clone();
+    config.source.replay_path = Some(path_text.clone());
+    if let Err(error) = config::save_to(&state.config_path, &config) {
+        tracing::warn!(%error, "replay source path could not be persisted");
+    }
+    state.set_config(config.clone());
+    *state.last_url.lock() = display_url.clone();
+    state.set_status(ConnStatus::Resolving);
+    let _ = state.hub.send(Event::Config { config });
+    spawn(
+        state,
+        Box::new(replay::Replay::new(path)),
+        format!("replay:{path_text}"),
+        display_url,
+    );
+    Ok(())
+}
+
+pub fn replay_url(path: &Path) -> String {
+    format!("replay://{}", path.display())
 }
 
 pub fn extract_video_id_candidate(input: &str) -> Result<String, SourceError> {
@@ -165,6 +210,8 @@ pub enum SourceError {
     Network(String),
     #[error("parse: {0}")]
     Parse(String),
+    #[error("replay: {0}")]
+    Replay(String),
     #[error("cancelled")]
     Cancelled,
 }
@@ -178,6 +225,7 @@ impl SourceError {
                 | Self::ChatDisabled
                 | Self::LoginRequired
                 | Self::Ended
+                | Self::Replay(_)
                 | Self::Cancelled
         )
     }
@@ -191,6 +239,7 @@ impl SourceError {
             Self::Ended => "配信が終了しました。",
             Self::Http(_) | Self::Network(_) => "コメントを取得できませんでした。",
             Self::Parse(_) => "コメント取得の形式を解析できませんでした。",
+            Self::Replay(_) => "リプレイファイルを読み込めませんでした。",
             Self::Cancelled => "コメント取得を停止しました。",
         }
     }
@@ -203,6 +252,7 @@ impl SourceError {
             Self::LoginRequired => Some("公開配信の URL を使用してください。"),
             Self::Http(_) | Self::Network(_) => Some("接続を確認すると自動で再試行します。"),
             Self::Parse(_) => Some("診断を実行し、NicoFlow を更新してください。"),
+            Self::Replay(_) => Some("JSONL のパスと形式を確認してください。"),
             Self::Ended | Self::Cancelled => None,
         }
     }
@@ -211,9 +261,21 @@ impl SourceError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+    use std::sync::atomic::AtomicU64;
     use std::time::Duration;
 
     use crate::config::Config;
+
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_config_path() -> PathBuf {
+        let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "nicoflow-source-{}-{sequence}.json",
+            std::process::id()
+        ))
+    }
 
     #[test]
     fn errors_are_split_into_fatal_and_retryable() {
@@ -221,6 +283,7 @@ mod tests {
         assert!(!SourceError::Parse("bad".into()).is_fatal());
         assert!(!SourceError::Network("offline".into()).is_fatal());
         assert!(!SourceError::Http(503).is_fatal());
+        assert!(SourceError::Replay("bad".into()).is_fatal());
     }
 
     #[tokio::test]
@@ -305,5 +368,50 @@ mod tests {
             "{:?}",
             state.current_status()
         );
+    }
+
+    #[tokio::test]
+    async fn replay_url_uses_frozen_config_and_completes() {
+        let config_path = temp_config_path();
+        let state = AppState::with_config_path(Config::default(), 8787, config_path.clone());
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../testdata/replay_chat.jsonl")
+            .canonicalize()
+            .expect("fixture");
+        let url = replay_url(&fixture);
+        let mut events = state.hub.subscribe();
+
+        connect_url(&state, &url).expect("connect replay");
+
+        let config = state.config();
+        assert_eq!(config.source.kind, config::SourceKind::Replay);
+        assert_eq!(
+            config.source.replay_path.as_deref(),
+            Some(fixture.to_str().expect("fixture path"))
+        );
+        assert_eq!(config.source.url, url);
+        assert_eq!(state.last_url.lock().as_str(), url);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let mut ended = false;
+        while tokio::time::Instant::now() < deadline {
+            let Ok(Ok(event)) =
+                tokio::time::timeout(Duration::from_millis(250), events.recv()).await
+            else {
+                continue;
+            };
+            if matches!(
+                event,
+                Event::Status {
+                    state: ConnStatus::Ended
+                }
+            ) {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended);
+        assert!(state.session.lock().is_none());
+        std::fs::remove_file(config_path).ok();
     }
 }

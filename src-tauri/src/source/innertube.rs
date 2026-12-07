@@ -365,6 +365,7 @@ pub fn error_status(error: &SourceError) -> ConnStatus {
         SourceError::ChatDisabled => ErrorKind::ChatDisabled,
         SourceError::LoginRequired => ErrorKind::LoginRequired,
         SourceError::Parse(_) => ErrorKind::Parse,
+        SourceError::Replay(_) => ErrorKind::Parse,
         SourceError::Network(_) | SourceError::Http(_) => ErrorKind::Network,
         SourceError::Ended | SourceError::Cancelled => ErrorKind::Internal,
     };
@@ -416,6 +417,11 @@ mod tests {
         assert_eq!(value["state"], "error");
         assert_eq!(value["kind"], "chatDisabled");
         assert!(value["hint"].as_str().is_some());
+
+        let status = error_status(&SourceError::Replay("invalid line".into()));
+        let value = serde_json::to_value(status).expect("replay status");
+        assert_eq!(value["kind"], "parse");
+        assert_eq!(value["message"], "リプレイファイルを読み込めませんでした。");
     }
 
     #[tokio::test]

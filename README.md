@@ -17,6 +17,7 @@ NicoFlow は YouTube、Google、OBS から承認または提携を受けてい�
 
 - 現在の OBS シーンに `NicoFlow` ブラウザソースを作成または更新する。
 - 流れるコメント、固定コメント、色指定、スーパーチャットをニコニコ風に描画する。
+- 保存済みの JSONL チャットを、記録した時刻に合わせてネットワークなしで再生する。
 - 最後に使用した配信 URL を保存し、次回起動時に自動接続する。
 - OBS を再読み込みせず、速さ、大きさ、密度、透明度、色、フォント、フィルタ、
   コメント設定を即時反映する。
@@ -33,8 +34,9 @@ NicoFlow は YouTube、Google、OBS から承認または提携を受けてい�
 - Google ログインなしで閲覧できる、公開中の YouTube Live 配信
 - コメント受信中のインターネット接続
 
-ログイン必須の配信、メンバー限定チャット、VOD リプレイ、公式 Data API モードは
-現在のリリースでは未対応です。
+ログイン必須の配信、メンバー限定チャット、公式 Data API モードは現在のリリース
+では未対応です。YouTube の VOD を自動取得する機能もありません。保存済みチャットは
+ローカルのリプレイファイルとして再生できます。
 
 ## すぐに使う
 
@@ -65,6 +67,24 @@ NicoFlow は YouTube、Google、OBS から承認または提携を受けてい�
 `Ctrl+Shift+P` または `Cmd+Shift+P` で一時停止 / 再開します。メインウィンドウを
 閉じても NicoFlow はトレイに残ります。トレイメニューから表示、一時停止、
 クリア、終了を選べます。
+
+### 保存済みチャットのリプレイ
+
+URL 欄へ `replay:///絶対パス/chat.jsonl` を入力して `開始` を押すと、ローカルの
+JSONL を先頭から再生し、最後の行の後に `配信終了` へ移ります。ファイルを開く以外の
+ネットワークアクセスは行いません。Windows では
+`replay://C:/Users/name/chat.jsonl` のように指定できます。
+
+各行は `offsetMs` と Innertube の action を持つ JSON オブジェクトです。途中の空行は
+無視され、`offsetMs` は増加している必要があります。
+
+```json
+{"offsetMs":0,"action":{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"message-1","authorExternalChannelId":"viewer-1","authorName":{"simpleText":"みかん"},"message":{"runs":[{"text":"こんにちは"}]}}}}}}
+{"offsetMs":1200,"action":{"markChatItemAsDeletedAction":{"targetItemId":"message-1"}}}
+```
+
+`testdata/replay_chat.jsonl` に、通常コメント、スーパーチャット、削除、終了を含む
+短い例があります。リプレイ由来のコメント ID と作者 ID には `replay:` が付きます。
 
 ### コメントコマンド
 

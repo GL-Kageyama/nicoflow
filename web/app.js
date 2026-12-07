@@ -681,7 +681,7 @@ async function connectSource() {
   const url = elements.sourceUrl.value.trim();
   if (!url) {
     elements.sourceUrl.focus();
-    showToast("配信 URL を入力してください", true);
+    showToast("配信 URL または replay:// のパスを入力してください", true);
     return;
   }
   try {

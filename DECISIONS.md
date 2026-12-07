@@ -23,4 +23,8 @@
 - ピン枠は固定 top 座標の計算ではなく、0 から `maxPins` 枚を縦に積む専用 flex レイヤーで配置する。カード本文が伸びても重ならず、画面高が小さい場合も順序を保てるため。
 - overlay 側にも削除 ID と BAN 作者の LRU tombstone を持つ。サーバの tombstone が正だが、同一 WS 接続内で削除後に重複 chat が届いた場合も表示を復活させず、`known` の残存 ID を 4096 件で抑えるため。
 - 固定コメント削除時のレーン帯は、削除直後ではなく 150ms フェード後に残存固定コメントから再構築する。フェード中のカードへスクロールが重ならず、不要な予約も残さないため。固定コメントの期限切れは即時再構築する。
+- VOD リプレイは凍結済みの `source.kind = replay` / `source.replayPath` を使い、ローカルの JSONL を `source/replay.rs` で再生する。OBS から VOD の再生位置を取得する契約がなく、`get_live_chat_replay` へ渡す `videoOffsetTimeMsec` を決められないため、保存済み action の `offsetMs` を基準にしたオフライン再生とする。
+- リプレイは既存の `connect(url)` IPC を変えず、内部専用 URL `replay:///absolute/path.jsonl` で開始する。設定キーも IPC も増やさず、最後の URL として保存することで自動接続にも同じ経路を使えるため。Windows の絶対パスは `replay://C:/...` として扱う。
+- リプレイ JSONL は 1 行につき `{"offsetMs": 0, "action": {...Innertube action...}}` とし、`offsetMs` は単調増加に限定する。既存の `parse_actions` を再利用し、コメント、スーパーチャット、削除、作者削除を同じ pipeline へ流すため。ファイルは 1 行ずつ読み、長時間分でも全行をメモリへ保持しない。
+- リプレイ由来のコメント ID と作者 ID は既存の `yt:` 接頭辞を `replay:` に置き換える。ライブ source と tombstone / BAN の ID を衝突させず、凍結型の `CommentId` / `AuthorId` の出所接頭辞規則を守るため。
 
