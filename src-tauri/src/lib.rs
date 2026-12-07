@@ -1,6 +1,7 @@
 mod app;
 mod commands;
 pub mod config;
+pub mod pipeline;
 mod server;
 pub mod source;
 pub mod state;

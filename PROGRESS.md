@@ -23,3 +23,4 @@
 | 2026-12-08 | M1 受け入れ完了。`cargo tauri build --debug` で `.app` 41MB / `.dmg` 8.96MB を生成。tag m1。次: M2 parser |
 | 2026-12-08 | 2-1 完了。HTML/JSON 抽出、通常/スパチャ/メンバー/絵文字、削除 2 種、継続トークンを実装。fixture 8 pass / 0 fail、clippy clean。次: Innertube |
 | 2026-12-08 | 2-2 完了。URL 抽出、live_chat resolve、継続トークン poll、再解決、キャンセル、指数バックオフ、解析失敗 3 回リトライ、任意の実配信 1 poll を実装。innertube 5 pass / 0 fail、clippy clean。次: pipeline |
+| 2026-12-08 | 2-3 完了。指定順の tombstone / BAN / システム通知 / 長さ / NG / 連投とコマンド body 検証を実装。pipeline 17 pass / 0 fail、clippy clean。次: server mock source |
