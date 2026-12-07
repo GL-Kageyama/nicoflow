@@ -62,6 +62,13 @@ jobs:
   build:
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
+    env:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
     strategy:
       fail-fast: false
       matrix:
@@ -91,8 +98,43 @@ jobs:
       - name: Install Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
 
-      - name: Build installer
+      - name: Validate macOS signing secrets
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
+        shell: bash
+        run: |
+          for name in \
+            APPLE_CERTIFICATE_PASSWORD \
+            APPLE_SIGNING_IDENTITY \
+            APPLE_ID \
+            APPLE_PASSWORD \
+            APPLE_TEAM_ID
+          do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing required signing value: $name"
+              exit 1
+            fi
+          done
+
+      - name: Build Windows or unsigned macOS installer
+        if: runner.os != 'macOS' || env.APPLE_CERTIFICATE == ''
         run: cargo tauri build --bundles ${{ matrix.bundle }}
+
+      - name: Build signed and notarized macOS installer
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
+        run: cargo tauri build --bundles ${{ matrix.bundle }}
+
+      - name: Verify macOS signature and notarization
+        if: runner.os == 'macOS' && env.APPLE_CERTIFICATE != ''
+        shell: bash
+        run: |
+          app_path="$(find "src-tauri/target/release/bundle/macos" -maxdepth 1 -name "*.app" -print -quit)"
+          if [[ -z "$app_path" ]]; then
+            echo "::error::Signed app bundle was not generated"
+            exit 1
+          fi
+          codesign --verify --deep --strict --verbose=2 "$app_path"
+          spctl --assess --type execute --verbose=2 "$app_path"
+          xcrun stapler validate "$app_path"
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
