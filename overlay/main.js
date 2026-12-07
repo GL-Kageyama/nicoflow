@@ -702,4 +702,12 @@ window.__nicoflow = {
   },
 };
 
+window.addEventListener("message", (event) => {
+  if (event.source !== window.parent || !event.data) return;
+  if (event.data.type === "config") applyConfig(event.data.config ?? {});
+  else if (event.data.type === "chat") enqueueComment(event.data.comment);
+  else if (event.data.type === "clear") clearOverlay();
+  else if (event.data.type === "pause") setPaused(Boolean(event.data.paused));
+});
+
 init().catch(recordError);

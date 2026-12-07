@@ -17,3 +17,4 @@
 | 2026-12-08 | 1-3 実装。AppState、共通イベント型、接続状態、統計、tombstone LRU、session を追加。次: state テスト |
 | 2026-12-08 | 1-3 完了。state 3 tests pass。次: 1-4 server |
 | 2026-12-08 | 1-4 完了。`/overlay`、`/ws`、config/status/test/clear、healthz、token/Origin 検証、hello 再送。Rust 18 pass / 0 fail。次: web GUI |
+| 2026-12-08 | 1-5/1-6 実装。Tauri IPC、プレビュー URL、設定保存、テスト/クリア/一時停止、iframe postMessage。Rust 21 pass / 0 fail、JS 36 pass / 0 fail。次: GUI 骨組み |

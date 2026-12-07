@@ -242,6 +242,7 @@ pub struct AppState {
     pub last_url: Mutex<String>,
     pub paused: AtomicBool,
     pub config_path: PathBuf,
+    pub startup_warnings: Mutex<Vec<String>>,
 }
 
 impl AppState {
@@ -268,6 +269,7 @@ impl AppState {
             last_url: Mutex::new(last_url),
             paused: AtomicBool::new(false),
             config_path,
+            startup_warnings: Mutex::new(Vec::new()),
         })
     }
 
@@ -315,6 +317,14 @@ impl AppState {
     pub fn overlay(&self) -> OverlayConfig {
         self.config().overlay.clone()
     }
+
+    pub fn overlay_url(&self, preview: bool) -> String {
+        let suffix = if preview { "&preview=1&demo=1" } else { "" };
+        format!(
+            "http://127.0.0.1:{}/overlay?token={}{}",
+            self.port, self.token, suffix
+        )
+    }
 }
 
 pub fn now_ms() -> i64 {
@@ -332,6 +342,8 @@ pub struct Snapshot {
     pub obs: ObsSnapshot,
     pub last_url: String,
     pub paused: bool,
+    pub overlay_url: String,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

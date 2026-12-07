@@ -1,2 +1,2 @@
-current: M1 / task 1-5
-直近メモ: ローカル HTTP/WS サーバの 7 テストを含む 18 テストが通過。GUI 実装へ進む。
+current: M1 / task 1-6
+直近メモ: Tauri IPC とプレビュー postMessage を追加。Rust 21 テスト / JS 36 テストが通過。次: GUI 骨組み。
