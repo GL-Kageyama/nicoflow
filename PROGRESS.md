@@ -35,3 +35,4 @@
 | 2026-12-08 | M3 受け入れ完了。実 OBS の目視だけ PENDING_HUMAN として分離し、Rust 79 tests / overlay 36 tests / fmt / clippy / debug `.app` 54.75 MiB / `.dmg` 12.44 MiB を確認。tag m3。次: M4 GUI 監査 |
 | 2026-12-08 | 4-1 完了。SPEC §10 の全コントロールを既存 GUI と照合し、不足していたログフォルダ操作を追加。Rust 80 tests / overlay 36 tests / JS syntax 緑。次: 4-2 即時アクションと 4-5 状態表示 |
 | 2026-12-08 | 4-2 完了。ブラウザで一時停止 / 再開の `data-paused` とボタン状態、テストコメントの描画、クリア直後の除去を確認。次: 4-5 キュー・遅延・ローカルドロップ表示 |
+| 2026-12-08 | 4-5 完了。OBS クライアントの `onScreen` / `queued` / `droppedLocal` / `displayDelayMs` を status に集約し、GUI にキュー・表示遅延・ローカルドロップを追加。遅延未受信時の巨大値を防止。Rust 81 / overlay 36 / clippy clean、metrics strip を実画面確認。次: 4-6 診断 |

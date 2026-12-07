@@ -179,6 +179,14 @@ pub struct ClientStat {
     pub display_delay_ms: u64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClientMetrics {
+    pub on_screen: u32,
+    pub queued: u32,
+    pub dropped_local: u64,
+    pub display_delay_ms: u64,
+}
+
 pub struct Session {
     pub cancel: Arc<AtomicBool>,
     pub join: JoinHandle<()>,
@@ -327,15 +335,25 @@ impl AppState {
 
     pub fn stats(&self) -> ServerStats {
         let mut stats = self.counters.snapshot(self.client_stats.lock().len());
-        stats.obs_clients_on_screen = self
-            .client_stats
+        let metrics = self.obs_client_metrics();
+        stats.obs_clients_on_screen = metrics.on_screen;
+        stats.queue_hint = metrics.queued as u64;
+        stats
+    }
+
+    pub fn obs_client_metrics(&self) -> ClientMetrics {
+        self.client_stats
             .lock()
             .values()
             .filter(|stat| stat.client == "overlay")
-            .map(|stat| stat.on_screen)
-            .max()
-            .unwrap_or(0);
-        stats
+            .max_by_key(|stat| stat.on_screen)
+            .map(|stat| ClientMetrics {
+                on_screen: stat.on_screen,
+                queued: stat.queued,
+                dropped_local: stat.dropped_local,
+                display_delay_ms: stat.display_delay_ms,
+            })
+            .unwrap_or_default()
     }
 
     pub fn overlay(&self) -> OverlayConfig {
@@ -419,5 +437,44 @@ mod tests {
             state.overlay_url(false),
             "http://127.0.0.1:8788/overlay?token=new-token"
         );
+    }
+
+    #[test]
+    fn obs_client_metrics_reports_queue_delay_and_local_drops() {
+        let state = AppState::new(Config::default(), 8787);
+        state.client_stats.lock().extend([
+            (
+                1,
+                ClientStat {
+                    client: "preview".into(),
+                    on_screen: 99,
+                    queued: 99,
+                    dropped_local: 99,
+                    display_delay_ms: 99,
+                },
+            ),
+            (
+                2,
+                ClientStat {
+                    client: "overlay".into(),
+                    on_screen: 12,
+                    queued: 3,
+                    dropped_local: 4,
+                    display_delay_ms: 1250,
+                },
+            ),
+        ]);
+
+        let metrics = state.obs_client_metrics();
+        assert_eq!(
+            metrics,
+            ClientMetrics {
+                on_screen: 12,
+                queued: 3,
+                dropped_local: 4,
+                display_delay_ms: 1250,
+            }
+        );
+        assert_eq!(state.stats().queue_hint, 3);
     }
 }

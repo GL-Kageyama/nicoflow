@@ -70,6 +70,7 @@ const DEFAULT_STATS = {
   clients: 0,
   queueHint: 0,
   obsClientsOnScreen: 0,
+  displayDelayMs: 0,
 };
 
 const core = window.__TAURI__?.core;
@@ -143,6 +144,8 @@ const elements = {
   metricFiltered: document.querySelector("#metric-filtered"),
   metricDropped: document.querySelector("#metric-dropped"),
   metricOnScreen: document.querySelector("#metric-on-screen"),
+  metricQueue: document.querySelector("#metric-queue"),
+  metricLatency: document.querySelector("#metric-latency"),
 };
 
 let config = clone(DEFAULT_CONFIG);
@@ -409,15 +412,26 @@ function renderStatus(status) {
     status?.hint || (status?.message ?? presentation.text);
 }
 
-function renderStats(stats) {
+function formatDelay(value) {
+  const milliseconds = Math.max(0, Number(value) || 0);
+  if (milliseconds < 1000) return `${Math.round(milliseconds)} ms`;
+  return `${(milliseconds / 1000).toFixed(1)} 秒`;
+}
+
+function renderStats(stats, client = {}) {
   const value = stats ?? DEFAULT_STATS;
   elements.metricReceived.textContent = formatNumber(value.received);
   elements.metricSent.textContent = formatNumber(value.sent);
   elements.metricFiltered.textContent = formatNumber(value.filtered);
   elements.metricDropped.textContent = formatNumber(
-    (value.droppedChannel ?? 0) + (value.droppedLocal ?? 0),
+    (value.droppedChannel ?? 0) +
+      (client.droppedLocal ?? value.droppedLocal ?? 0),
   );
   elements.metricOnScreen.textContent = formatNumber(value.obsClientsOnScreen);
+  elements.metricQueue.textContent = formatNumber(value.queueHint);
+  elements.metricLatency.textContent = formatDelay(
+    client.displayDelayMs ?? value.displayDelayMs,
+  );
 }
 
 function renderObs(obs) {
@@ -516,7 +530,7 @@ async function refreshStatus() {
   try {
     const response = await invoke("get_status");
     renderStatus(response.status);
-    renderStats(response.stats);
+    renderStats(response.stats, response);
     if (typeof response.paused === "boolean" && response.paused !== paused) {
       paused = response.paused;
       renderPaused();
@@ -605,7 +619,7 @@ async function sendTestComment(event) {
           kind: "text",
         },
       });
-      renderStats(fallback.stats);
+      renderStats(fallback.stats, fallback);
     }
     elements.testForm.hidden = true;
   } catch (error) {

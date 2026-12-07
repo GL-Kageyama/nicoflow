@@ -51,6 +51,8 @@ struct StatusResponse {
     status: ConnStatus,
     stats: ServerStats,
     paused: bool,
+    dropped_local: u64,
+    display_delay_ms: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -189,10 +191,13 @@ async fn api_status(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
     if !origin_allowed(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let metrics = state.obs_client_metrics();
     Json(StatusResponse {
         status: state.current_status(),
         stats: state.stats(),
         paused: state.paused.load(Ordering::Relaxed),
+        dropped_local: metrics.dropped_local,
+        display_delay_ms: metrics.display_delay_ms,
     })
     .into_response()
 }
@@ -427,6 +432,34 @@ mod tests {
             .await
             .expect("request");
         assert_eq!(response.status(), ClientStatus::FORBIDDEN);
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn status_exposes_obs_queue_delay_and_local_drops() {
+        let (base, state, task) = test_server().await;
+        state.client_stats.lock().insert(
+            7,
+            ClientStat {
+                client: "overlay".into(),
+                on_screen: 8,
+                queued: 2,
+                dropped_local: 3,
+                display_delay_ms: 1450,
+            },
+        );
+
+        let response = reqwest::Client::new()
+            .get(format!("{base}/api/status"))
+            .send()
+            .await
+            .expect("status");
+        assert_eq!(response.status(), ClientStatus::OK);
+        let value = response.json::<Value>().await.expect("json");
+        assert_eq!(value["stats"]["queueHint"], 2);
+        assert_eq!(value["stats"]["obsClientsOnScreen"], 8);
+        assert_eq!(value["droppedLocal"], 3);
+        assert_eq!(value["displayDelayMs"], 1450);
         task.abort();
     }
 

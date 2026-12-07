@@ -564,13 +564,16 @@ function scheduleReconnect() {
 
 function sendClientStats() {
   if (!S.ws || S.ws.readyState !== WebSocket.OPEN) return;
+  const displayDelayMs = S.lastReceivedAt
+    ? Math.max(0, Date.now() - S.lastReceivedAt)
+    : 0;
   S.ws.send(JSON.stringify({
     type: "clientStats",
     client: preview ? "preview" : "overlay",
     onScreen: S.active.size,
     queued: S.queue.length,
     droppedLocal: S.droppedLocal,
-    displayDelayMs: Math.max(0, Date.now() - S.lastReceivedAt),
+    displayDelayMs,
   }));
 }
 
