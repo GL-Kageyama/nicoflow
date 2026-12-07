@@ -1,2 +1,2 @@
-current: M3 / acceptance
-直近メモ: 3-5 完了。token 変更時に手動 URL と OBS ソース URL を更新し、OBS 不在でも設定保存を成功させる。port 代替時も確定ポートから URL を構築。次: debug bundle と M3 受け入れ、tag m3。
+current: M4 / task 4-2
+直近メモ: 4-1 完了。SPEC §10 を GUI と照合し、唯一欠けていた「ログを開く」を診断パネルへ追加。次: 即時アクションの実機確認と状態・遅延表示。

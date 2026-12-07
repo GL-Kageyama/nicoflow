@@ -1,17 +1,18 @@
-# M3 Plan
+# M4 Plan
 
 | タスク | 完了条件 | 検証方法 |
 |---|---|---|
-| 3-1 obs.rs + mock | `ensure` がソース作成・同一 URL・URL 更新・シーン未配置へ冪等に収束 | インメモリ transport の単体テスト |
-| 3-2 資格情報検出 | OBS websocket 設定から enabled / port / password を安全に読み、失敗を手動へ分類 | パス指定の検出テスト、redaction テスト |
-| 3-3 GUI フォールバック | 「OBS に追加」で実 ensure を実行し、Ready / Manual / 理由を表示。URL をコピー可能 | JS syntax + Tauri IPC 結合 + ブラウザ fallback 表示 |
-| 3-4 index 方向確定 | `GetSceneItemList` の要素数 - 1 を最前面として固定し、実機未確認を明記 | transport 操作ログ + `DECISIONS.md` + `PENDING_HUMAN.md` |
-| 3-5 endpoint 更新 | port / token 変更後、既存 OBS ソース URL を再 ensure で更新 | token 変更テスト + state URL テスト |
+| 4-1 全コントロール | SPEC §10 のフロー・見た目・内容・システム項目を GUI から操作できる | HTML/JS の操作監査、ブラウザ実操作 |
+| 4-2 即時アクション | 一時停止 / 再開、クリア、テストコメントがプレビューへ 1 秒以内に反映 | IPC / overlay tests、ブラウザ操作 |
+| 4-3 NG 編集 | NG ワード / NG ユーザーを追加・削除し、設定へ保存できる | config patch tests、ブラウザ操作 |
+| 4-4 ホット適用 | 速度・サイズ・透過・色・縁取り等の変更が再起動なしで反映 | overlay config tests、実ブラウザ確認 |
+| 4-5 状態表示 | 接続状態・受信件数・遅延・ドロップ / キュー数を文字で確認できる | status/stats contract tests、画面確認 |
+| 4-6 診断 | 7 項目と修正アクションを GUI で確認できる | diagnostics tests、ブラウザ確認 |
 
-## M3 受け入れ
+## M4 受け入れ
 
-- モックで `ensure` の冪等性テストが緑
-- 実 OBS では 1 クリックでブラウザソースが作られ、最前面・0,0・有効になる（環境に OBS が無いため人間確認）
-- 自動設定に失敗した場合は手動 URL コピー UI と修正理由が出る
-- port / token 変更後に OBS ソース URL が更新される
+- SPEC §10 の全操作を JSON 編集なしで完了できる
+- 設定変更が 1 秒以内にプレビューへ反映される
+- 接続状態・件数・遅延・ドロップを文字で確認できる
+- 診断 7 項目を画面で実行し、失敗時の次の行動が分かる
 - `cargo fmt --check` / `clippy -D warnings` / `cargo test` / `node --test overlay/` / debug bundle が緑

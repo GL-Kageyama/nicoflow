@@ -32,3 +32,5 @@
 | 2026-12-08 | 3-3 完了。AppState に ObsOutput を統合し、起動時 autoSetup と `obs_setup` IPC、OBS Ready / Manual 表示、失敗理由、再試行、手動 URL コピーを実装。Rust 75 pass、clippy clean、ブラウザ fallback で Manual / 再試行 / toast を確認。次: index 方向確定 |
 | 2026-12-08 | 3-4 完了。OBS の index 0 = 最背面という obs-websocket 仕様に合わせ、最前面を scene item 数 - 1 とする純粋テストを固定。実 OBS での最前面目視は人間確認へ。次: endpoint 変更で OBS URL 更新 |
 | 2026-12-08 | 3-5 完了。port 候補確定後の URL 構築、token 変更時の OBS URL 更新、OBS 不在でも設定保存を継続する非致命的 refresh を実装。token patch / output URL 更新 tests、Rust 79 pass、overlay 36 pass、fmt / clippy clean。次: debug bundle と M3 受け入れ |
+| 2026-12-08 | M3 受け入れ完了。実 OBS の目視だけ PENDING_HUMAN として分離し、Rust 79 tests / overlay 36 tests / fmt / clippy / debug `.app` 54.75 MiB / `.dmg` 12.44 MiB を確認。tag m3。次: M4 GUI 監査 |
+| 2026-12-08 | 4-1 完了。SPEC §10 の全コントロールを既存 GUI と照合し、不足していたログフォルダ操作を追加。Rust 80 tests / overlay 36 tests / JS syntax 緑。次: 4-2 即時アクションと 4-5 状態表示 |

@@ -42,6 +42,7 @@ pub fn run() {
             crate::commands::set_paused,
             crate::commands::obs_manual_url,
             crate::commands::obs_setup,
+            crate::commands::open_logs,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

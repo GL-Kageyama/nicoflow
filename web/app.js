@@ -131,6 +131,7 @@ const elements = {
   diagnosticsMessage: document.querySelector("#diagnostics-message"),
   diagnosticsList: document.querySelector("#diagnostics-list"),
   runDiagnosticsButton: document.querySelector("#run-diagnostics-button"),
+  openLogsButton: document.querySelector("#open-logs-button"),
   obsMessage: document.querySelector("#obs-message"),
   obsSetupButton: document.querySelector("#obs-setup-button"),
   manualUrl: document.querySelector("#manual-overlay-url"),
@@ -233,6 +234,9 @@ async function invoke(command, args = {}) {
       );
     case "run_diagnostics":
       return fallbackDiagnostics();
+    case "open_logs":
+      showToast("ログフォルダはデスクトップアプリで開けます");
+      return null;
     default:
       throw new Error(`${command} は現在の段階では利用できません`);
   }
@@ -797,6 +801,15 @@ async function runDiagnostics() {
   }
 }
 
+async function openLogs() {
+  try {
+    await invoke("open_logs");
+    showToast("ログフォルダを開きました");
+  } catch (error) {
+    showToast(errorText(error), true);
+  }
+}
+
 function bindRange(element, createPatch) {
   element.addEventListener("input", () => {
     queuePatch(createPatch(element.value));
@@ -857,6 +870,7 @@ function bindEvents() {
   elements.clearButton.addEventListener("click", clearOverlay);
   elements.saveNgButton.addEventListener("click", saveNgSettings);
   elements.runDiagnosticsButton.addEventListener("click", runDiagnostics);
+  elements.openLogsButton.addEventListener("click", openLogs);
   elements.copyUrlButton.addEventListener("click", copyManualUrl);
   elements.obsSetupButton.addEventListener("click", setupObs);
   elements.connectButton.addEventListener("click", connectSource);

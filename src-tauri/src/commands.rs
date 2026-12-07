@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -189,6 +191,34 @@ pub async fn obs_setup(state: State<'_, Arc<AppState>>) -> Result<EnsureResult, 
         .map_err(|error| format!("{}\n{}", error.user_message(), error.reason()))
 }
 
+fn log_directory() -> Result<PathBuf, String> {
+    let config_path = config::path();
+    let parent = config_path
+        .parent()
+        .ok_or_else(|| "ログフォルダの場所を特定できません".to_string())?;
+    Ok(parent.join("logs"))
+}
+
+#[tauri::command]
+pub async fn open_logs() -> Result<(), String> {
+    let directory = log_directory()?;
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| format!("ログフォルダを作成できません: {error}"))?;
+
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = Command::new("explorer");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = Command::new("xdg-open");
+
+    command
+        .arg(&directory)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("ログフォルダを開けません: {error}"))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -241,6 +271,20 @@ mod tests {
         assert!(warnings.is_empty());
         assert_eq!(loaded.server.token, "new-token");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn log_directory_is_beside_the_config_file() {
+        let directory = log_directory().expect("log directory");
+        assert_eq!(
+            directory.file_name().and_then(|name| name.to_str()),
+            Some("logs")
+        );
+        assert_eq!(
+            directory.parent(),
+            config::path().parent(),
+            "logs remain inside the per-user config directory"
+        );
     }
 
     #[test]

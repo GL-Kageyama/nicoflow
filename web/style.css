@@ -691,6 +691,12 @@ legend {
   font-size: 12px;
 }
 
+.toolbar-actions {
+  display: flex;
+  flex: none;
+  gap: 7px;
+}
+
 .check-list {
   display: grid;
   gap: 6px;
