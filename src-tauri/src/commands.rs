@@ -65,8 +65,12 @@ pub fn status_snapshot(state: &Arc<AppState>) -> StatusSnapshot {
     }
 }
 
-pub fn apply_config_patch(state: &Arc<AppState>, patch: &Value) -> Result<Config, Vec<FieldError>> {
-    let next = config::merge_patch(&state.config(), patch)?;
+pub async fn apply_config_patch(
+    state: &Arc<AppState>,
+    patch: &Value,
+) -> Result<Config, Vec<FieldError>> {
+    let previous = state.config();
+    let next = config::merge_patch(&previous, patch)?;
     config::save_to(&state.config_path, &next).map_err(|error| {
         vec![FieldError {
             path: "config".into(),
@@ -77,6 +81,11 @@ pub fn apply_config_patch(state: &Arc<AppState>, patch: &Value) -> Result<Config
     let _ = state.hub.send(Event::Config {
         config: next.clone(),
     });
+    if previous.server.token != next.server.token {
+        if let Err(error) = state.refresh_obs_endpoint().await {
+            tracing::warn!(%error, "OBS source endpoint refresh failed; manual setup remains available");
+        }
+    }
     Ok(next)
 }
 
@@ -142,7 +151,7 @@ pub async fn set_config(
     state: State<'_, Arc<AppState>>,
     patch: Value,
 ) -> Result<Config, Vec<FieldError>> {
-    apply_config_patch(&state, &patch)
+    apply_config_patch(&state, &patch).await
 }
 
 #[tauri::command]
@@ -183,16 +192,19 @@ pub async fn obs_setup(state: State<'_, Arc<AppState>>) -> Result<EnsureResult, 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     use serde_json::json;
 
     use super::*;
 
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
     fn temp_state() -> (Arc<AppState>, PathBuf) {
+        let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "nicoflow-command-test-{}-{}.json",
+            "nicoflow-command-test-{}-{sequence}.json",
             std::process::id(),
-            now_ms()
         ));
         (
             AppState::with_config_path(Config::default(), 8787, path.clone()),
@@ -200,15 +212,34 @@ mod tests {
         )
     }
 
-    #[test]
-    fn config_patch_updates_and_persists() {
+    #[tokio::test]
+    async fn config_patch_updates_and_persists() {
         let (state, path) = temp_state();
-        let config =
-            apply_config_patch(&state, &json!({"overlay":{"durationMs":7000}})).expect("patch");
+        let config = apply_config_patch(&state, &json!({"overlay":{"durationMs":7000}}))
+            .await
+            .expect("patch");
         assert_eq!(config.overlay.duration_ms, 7000);
         let (loaded, warnings) = config::load_from(&path);
         assert!(warnings.is_empty());
         assert_eq!(loaded.overlay.duration_ms, 7000);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn token_patch_updates_the_manual_url_without_requiring_obs() {
+        let (state, path) = temp_state();
+        let next = apply_config_patch(&state, &json!({"server":{"token":"new-token"}}))
+            .await
+            .expect("token patch");
+
+        assert_eq!(next.server.token, "new-token");
+        assert_eq!(
+            state.overlay_url(false),
+            "http://127.0.0.1:8787/overlay?token=new-token"
+        );
+        let (loaded, warnings) = config::load_from(&path);
+        assert!(warnings.is_empty());
+        assert_eq!(loaded.server.token, "new-token");
         let _ = std::fs::remove_file(path);
     }
 

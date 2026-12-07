@@ -93,7 +93,7 @@ async fn run_with(state: &Arc<AppState>, endpoints: Endpoints) -> Vec<Check> {
             ),
             font_placeholder(),
             check_obs(),
-            check_local_port(&client, state.port).await,
+            check_local_port(&client, state.port()).await,
         ];
     }
 
@@ -174,7 +174,7 @@ async fn run_with(state: &Arc<AppState>, endpoints: Endpoints) -> Vec<Check> {
         poll_check,
         font_placeholder(),
         check_obs(),
-        check_local_port(&client, state.port).await,
+        check_local_port(&client, state.port()).await,
     ]
 }
 

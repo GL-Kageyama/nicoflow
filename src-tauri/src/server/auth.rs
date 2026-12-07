@@ -21,7 +21,7 @@ pub fn token_matches(expected: &str, provided: Option<&str>) -> bool {
 }
 
 pub fn authorize(state: &Arc<AppState>, token: Option<&str>) -> bool {
-    token_matches(&state.token, token)
+    token_matches(&state.token(), token)
 }
 
 pub fn origin_allowed(headers: &HeaderMap) -> bool {

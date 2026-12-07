@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,6 +12,7 @@ use tokio::task::JoinHandle;
 
 use crate::config::{Config, OverlayConfig};
 use crate::output::obs::ObsOutput;
+use crate::output::{Output, OutputError};
 
 pub type CommentId = String;
 pub type AuthorId = String;
@@ -234,8 +235,8 @@ pub struct AppState {
     pub session: Mutex<Option<Session>>,
     pub client_stats: Mutex<HashMap<u64, ClientStat>>,
     pub last_by_author: Mutex<HashMap<AuthorId, i64>>,
-    pub port: u16,
-    pub token: String,
+    pub port: AtomicU16,
+    pub token: ArcSwap<String>,
     pub last_url: Mutex<String>,
     pub paused: AtomicBool,
     pub config_path: PathBuf,
@@ -265,8 +266,8 @@ impl AppState {
             session: Mutex::new(None),
             client_stats: Mutex::new(HashMap::new()),
             last_by_author: Mutex::new(HashMap::new()),
-            port,
-            token,
+            port: AtomicU16::new(port),
+            token: ArcSwap::from_pointee(token),
             last_url: Mutex::new(last_url),
             paused: AtomicBool::new(false),
             config_path,
@@ -280,7 +281,28 @@ impl AppState {
     }
 
     pub fn set_config(&self, config: Config) {
+        if self.token.load().as_str() != config.server.token {
+            self.token.store(Arc::new(config.server.token.clone()));
+        }
         self.config.store(Arc::new(config));
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port.load(Ordering::Relaxed)
+    }
+
+    pub fn token(&self) -> String {
+        self.token.load().as_str().to_owned()
+    }
+
+    pub fn set_endpoint(&self, port: u16, token: String) {
+        self.port.store(port, Ordering::Relaxed);
+        self.token.store(Arc::new(token));
+    }
+
+    pub async fn refresh_obs_endpoint(&self) -> Result<(), OutputError> {
+        self.obs.set_url(self.overlay_url(false)).await;
+        self.obs.refresh().await
     }
 
     pub fn current_status(&self) -> ConnStatus {
@@ -324,7 +346,9 @@ impl AppState {
         let suffix = if preview { "&preview=1" } else { "" };
         format!(
             "http://127.0.0.1:{}/overlay?token={}{}",
-            self.port, self.token, suffix
+            self.port(),
+            self.token(),
+            suffix
         )
     }
 }
@@ -385,5 +409,15 @@ mod tests {
     fn hello_always_requests_clear() {
         let state = AppState::new(Config::default(), 8787);
         assert!(state.hello().clear);
+    }
+
+    #[test]
+    fn endpoint_token_changes_the_manual_overlay_url() {
+        let state = AppState::new(Config::default(), 8787);
+        state.set_endpoint(8788, "new-token".into());
+        assert_eq!(
+            state.overlay_url(false),
+            "http://127.0.0.1:8788/overlay?token=new-token"
+        );
     }
 }

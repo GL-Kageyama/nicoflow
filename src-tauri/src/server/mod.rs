@@ -17,7 +17,6 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::config;
 use crate::state::{
     now_ms, AppState, Author, ChatComment, ClientStat, ConnStatus, Event, MessageKind, Run,
     ServerStats,
@@ -164,22 +163,19 @@ async fn api_config_patch(
     if !origin_allowed(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    match config::merge_patch(&state.config(), &patch) {
-        Ok(next) => {
-            if let Err(error) = config::save_to(&state.config_path, &next) {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(ErrorResponse {
-                        error: error.to_string(),
-                    }),
-                )
-                    .into_response();
-            }
-            state.set_config(next.clone());
-            let _ = state.hub.send(Event::Config {
-                config: next.clone(),
-            });
-            Json(next).into_response()
+    match crate::commands::apply_config_patch(&state, &patch).await {
+        Ok(next) => Json(next).into_response(),
+        Err(errors) if errors.iter().any(|error| error.path == "config") => {
+            let error = errors
+                .into_iter()
+                .next()
+                .map(|error| error.message)
+                .unwrap_or_else(|| "設定を保存できませんでした".into());
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(ErrorResponse { error }),
+            )
+                .into_response()
         }
         Err(errors) => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -379,7 +375,7 @@ mod tests {
             .await
             .expect("overlay");
         assert_eq!(unauthorized.status(), ClientStatus::UNAUTHORIZED);
-        let authorized = reqwest::get(format!("{base}/overlay?token={}", state.token))
+        let authorized = reqwest::get(format!("{base}/overlay?token={}", state.token()))
             .await
             .expect("overlay");
         assert_eq!(authorized.status(), ClientStatus::OK);

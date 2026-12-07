@@ -31,3 +31,4 @@
 | 2026-12-08 | 3-2 完了。obs-websocket config.json の enabled / port / password を検出し、disabled・認証不足・破損を redacted エラーへ分類。doctor も同じ検出経路を使用。credential tests 5 pass、doctor 2 pass、clippy clean。次: 3-3 GUI フォールバック |
 | 2026-12-08 | 3-3 完了。AppState に ObsOutput を統合し、起動時 autoSetup と `obs_setup` IPC、OBS Ready / Manual 表示、失敗理由、再試行、手動 URL コピーを実装。Rust 75 pass、clippy clean、ブラウザ fallback で Manual / 再試行 / toast を確認。次: index 方向確定 |
 | 2026-12-08 | 3-4 完了。OBS の index 0 = 最背面という obs-websocket 仕様に合わせ、最前面を scene item 数 - 1 とする純粋テストを固定。実 OBS での最前面目視は人間確認へ。次: endpoint 変更で OBS URL 更新 |
+| 2026-12-08 | 3-5 完了。port 候補確定後の URL 構築、token 変更時の OBS URL 更新、OBS 不在でも設定保存を継続する非致命的 refresh を実装。token patch / output URL 更新 tests、Rust 79 pass、overlay 36 pass、fmt / clippy clean。次: debug bundle と M3 受け入れ |

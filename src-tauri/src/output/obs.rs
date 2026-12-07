@@ -195,7 +195,7 @@ pub enum ObsState {
 
 pub struct ObsOutput {
     cfg: ObsConfig,
-    url: String,
+    url: Mutex<String>,
     state: Mutex<ObsState>,
     transport: Arc<dyn ObsTransport>,
 }
@@ -204,7 +204,7 @@ impl ObsOutput {
     pub fn new(cfg: ObsConfig, url: String, transport: Arc<dyn ObsTransport>) -> Self {
         Self {
             cfg,
-            url,
+            url: Mutex::new(url),
             state: Mutex::new(ObsState::Disconnected { attempt: 0 }),
             transport,
         }
@@ -218,7 +218,12 @@ impl ObsOutput {
         self.cfg.source_name.clone()
     }
 
+    pub async fn set_url(&self, url: String) {
+        *self.url.lock().await = url;
+    }
+
     pub async fn ensure_inner(&self) -> Result<EnsureResult, OutputError> {
+        let target_url = self.url.lock().await.clone();
         self.transport.prepare().await?;
         {
             let mut state = self.state.lock().await;
@@ -234,15 +239,15 @@ impl ObsOutput {
         let mut url_updated = false;
         if existing.iter().any(|name| name == &source_name) {
             let current_url = self.transport.source_url(&source_name).await?;
-            if current_url != self.url {
+            if current_url != target_url {
                 self.transport
-                    .set_source_url(&source_name, &self.url)
+                    .set_source_url(&source_name, &target_url)
                     .await?;
                 url_updated = true;
             }
         } else {
             self.transport
-                .create_source(&scene, &source_name, &self.url, width, height)
+                .create_source(&scene, &source_name, &target_url, width, height)
                 .await?;
             created = true;
         }
@@ -1144,5 +1149,29 @@ mod tests {
 
         output.ensure().await.expect("ensure");
         assert!(transport.operations().is_empty());
+    }
+
+    #[tokio::test]
+    async fn endpoint_url_change_updates_the_existing_source() {
+        let transport = Arc::new(MockTransport::new(MockState::default()));
+        let output = output(&transport);
+        output.ensure().await.expect("initial ensure");
+        transport.take_operations();
+
+        output
+            .set_url("http://127.0.0.1:8788/overlay?token=new".into())
+            .await;
+        output.ensure().await.expect("refresh");
+
+        assert_eq!(transport.operations(), vec![Operation::SetSourceUrl]);
+        assert_eq!(
+            transport
+                .state
+                .lock()
+                .sources
+                .get("NicoFlow")
+                .map(|source| source.url.as_str()),
+            Some("http://127.0.0.1:8788/overlay?token=new")
+        );
     }
 }

@@ -12,4 +12,5 @@
 - overlay の静的 JS / CSS は `/overlay/{file}` とルート直下 `/{file}` の両方でトークンなしに配信する。`/overlay` の相対 URL 解決ではルート直下を要求し、資産 URL はクエリのトークンを継承しないため。HTML と WS は引き続きトークン必須。
 - `obws` は 0.14 に固定する。0.15 は Rust 1.89 を要求する一方、プロジェクトの `rust-version` は 1.77 であり、0.14 は Rust 1.70 以上で必要な obs-websocket v5 API を提供するため。
 - OBS のシーンアイテムは `obws` / obs-websocket の仕様に従い、index `0` を最背面、`GetSceneItemList` の要素数 - 1 を最前面として扱う。実 OBS での目視確認は T1 として `PENDING_HUMAN.md` に残す。
+- token 変更時は設定保存と config イベント配信を先に完了し、その後で OBS URL 更新を待つ。OBS 未起動・接続失敗は設定保存自体を失敗させず、ログだけ残して手動 URL 経路を維持する。起動時の port 代替は AppState 構築前に確定するため、最初の OBS URL から新ポートを使う。
 

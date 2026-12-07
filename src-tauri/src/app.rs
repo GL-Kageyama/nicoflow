@@ -54,9 +54,17 @@ pub fn run() {
 }
 
 fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
-    let (config, warnings) = crate::config::load();
+    let (mut config, mut warnings) = crate::config::load();
     let preferred = config.server.port;
     let (listener, port) = tauri::async_runtime::block_on(crate::server::bind_port(preferred))?;
+    if port != preferred {
+        config.server.port = port;
+        if let Err(error) = crate::config::save(&config) {
+            warnings.push(format!(
+                "使用中のポートを設定へ保存できませんでした: {error}"
+            ));
+        }
+    }
     let state = AppState::with_config_path(config, port, crate::config::path());
     state.startup_warnings.lock().extend(warnings);
     app.manage(state.clone());
