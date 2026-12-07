@@ -1,0 +1,4 @@
+{"offsetMs":0,"action":{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"message-1","authorExternalChannelId":"viewer-1","authorName":{"simpleText":"みかん"},"message":{"runs":[{"text":"リプレイ開始"}]}}}}}}
+{"offsetMs":20,"action":{"addChatItemAction":{"item":{"liveChatPaidMessageRenderer":{"id":"paid-1","authorExternalChannelId":"viewer-2","authorName":{"simpleText":"そら"},"purchaseAmountText":{"simpleText":"¥500"},"bodyBackgroundColor":4279592384,"message":{"runs":[{"text":"応援しています"}]}}}}}}
+{"offsetMs":40,"action":{"markChatItemAsDeletedAction":{"targetItemId":"message-1"}}}
+{"offsetMs":60,"action":{"addChatItemAction":{"item":{"liveChatTextMessageRenderer":{"id":"message-2","authorExternalChannelId":"viewer-3","authorName":{"simpleText":"こまち"},"message":{"runs":[{"text":"次のコメント"}]}}}}}}

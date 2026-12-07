@@ -1,0 +1,53 @@
+# Progress
+
+| 日時 | やったこと / 検証結果 / 次 |
+|---|---|
+| 2026-12-08 | 仕様書 3 点を精読。M0 の計画を作成。次: 0-1 リポジトリ初期化 |
+| 2026-12-08 | 0-1 完了。README / MIT / .gitignore / Git 初期化。次: 0-2 lane.js |
+| 2026-12-08 | 0-2/0-3 完了。§9.1 の式と 12 ケース。`node --test overlay/` は 12 pass / 0 fail。次: 0-4 measure.js |
+| 2026-12-08 | 0-4 完了。フォント待ち・500 件キャッシュ・絵文字 1em。`node --test overlay/` は 17 pass / 0 fail。次: render / CSS |
+| 2026-12-08 | 0-5 完了。textContent の DOM 構築、絵文字ホスト制限、縁取り・透過 CSS。19 pass / 0 fail。次: main.js / fixed.js |
+| 2026-12-08 | 0-8 完了。ue / shita / naka の行予約・期限・追い出し・時刻シフト。25 pass / 0 fail。次: メインループ |
+| 2026-12-08 | コマンド解釈を追加。`node --test overlay/` は 32 pass / 0 fail。次: mock / main |
+| 2026-12-08 | 0-7 mock 完了。30 秒・60 件・スパチャ 3 件。`node --test overlay/` は 36 pass / 0 fail。次: main.js |
+| 2026-12-08 | 0-6 完了。rAF 単一ループ・WS 再接続・固定/ピン・`?bench=1`。Chrome 実機相当で 30 秒例外 0、120 件 p95 0.001ms、透明背景を確認。次: M0 受け入れ |
+| 2026-12-08 | M0 受け入れ完了。36 tests / 36 pass、demo 例外 0、bench pass、5 分相当 pause pass。tag m0。次: M1 Tauri シェル |
+| 2026-12-08 | 1-1 完了。Tauri v2 雛形、960×720 ウィンドウ、仮アイコン。`cargo check` 成功。次: 1-2 config.rs |
+| 2026-12-08 | 1-2 完了。完全設定スキーマ、既定値、`.bak` 退避、未知キー警告、範囲検証、RFC 7386 patch。config 8 tests pass。次: 1-3 AppState |
+| 2026-12-08 | 1-3 実装。AppState、共通イベント型、接続状態、統計、tombstone LRU、session を追加。次: state テスト |
+| 2026-12-08 | 1-3 完了。state 3 tests pass。次: 1-4 server |
+| 2026-12-08 | 1-4 完了。`/overlay`、`/ws`、config/status/test/clear、healthz、token/Origin 検証、hello 再送。Rust 18 pass / 0 fail。次: web GUI |
+| 2026-12-08 | 1-5/1-6 実装。Tauri IPC、プレビュー URL、設定保存、テスト/クリア/一時停止、iframe postMessage。Rust 21 pass / 0 fail、JS 36 pass / 0 fail。次: GUI 骨組み |
+| 2026-12-08 | 1-5 完了。プレビュー、全設定コントロール、NG 編集、統計、OBS 手動 URL を実装。Chrome 960×720 / 720×540 で例外 0、横 overflow 0。Rust 22 pass / 0 fail。次: トレイ・ホットキー |
+| 2026-12-08 | 1-7 完了。単一起動・トレイ・`Ctrl/Cmd+Shift+P`・閉じる時トレイ格納を実装。実アプリで二重起動収束、healthz、設定再起動復元を確認。fmt / clippy -D warnings / Rust 22 / JS 36 が緑。次: debug bundle |
+| 2026-12-08 | M1 受け入れ完了。`cargo tauri build --debug` で `.app` 41MB / `.dmg` 8.96MB を生成。tag m1。次: M2 parser |
+| 2026-12-08 | 2-1 完了。HTML/JSON 抽出、通常/スパチャ/メンバー/絵文字、削除 2 種、継続トークンを実装。fixture 8 pass / 0 fail、clippy clean。次: Innertube |
+| 2026-12-08 | 2-2 完了。URL 抽出、live_chat resolve、継続トークン poll、再解決、キャンセル、指数バックオフ、解析失敗 3 回リトライ、任意の実配信 1 poll を実装。innertube 5 pass / 0 fail、clippy clean。次: pipeline |
+| 2026-12-08 | 2-3 完了。指定順の tombstone / BAN / システム通知 / 長さ / NG / 連投とコマンド body 検証を実装。pipeline 17 pass / 0 fail、clippy clean。次: server mock source |
+| 2026-12-08 | 2-4 完了。30 秒・60 件・スパチャ 3 件の Server Mock、GUI デモボタン、source → pipeline → hub のセッション経路を実装。source 18 pass、overlay 36 pass、JS syntax / clippy clean。次: doctor |
+| 2026-12-08 | 2-5 完了。インターネット / ページ / 継続トークン / 1 poll / フォント / OBS / ローカルポートの 7 項目と GUI 診断一覧を実装。doctor 2 pass、ブラウザ描画・コンソールエラーなし、clippy clean。次: 状態遷移 |
+| 2026-12-08 | 2-6 完了。WaitingForStart / Live / Reconnecting / Ended、自動接続、入力エラー、80〜120% ジッタ付き 60 秒上限バックオフを実装。ネイティブ overlay の静的資産経路を修正し、実 `.app` でデモコメント表示・WS clients=1・診断 2/7 OK を確認。Rust 64 / overlay 36 / fmt / clippy clean、debug `.app` 50.81 MiB / `.dmg` 11.61 MiB。次: M2 受け入れ |
+| 2026-12-08 | 3-1 完了。`output/` の Output / ObsTransport 抽象、実 obws adapter、インメモリ OBS mock を追加。ソース作成、URL のみ更新、シーン未配置、2 回目 no-op の 6 tests / 0 fail、clippy clean。次: 3-2 websocket 設定検出 |
+| 2026-12-08 | 3-2 完了。obs-websocket config.json の enabled / port / password を検出し、disabled・認証不足・破損を redacted エラーへ分類。doctor も同じ検出経路を使用。credential tests 5 pass、doctor 2 pass、clippy clean。次: 3-3 GUI フォールバック |
+| 2026-12-08 | 3-3 完了。AppState に ObsOutput を統合し、起動時 autoSetup と `obs_setup` IPC、OBS Ready / Manual 表示、失敗理由、再試行、手動 URL コピーを実装。Rust 75 pass、clippy clean、ブラウザ fallback で Manual / 再試行 / toast を確認。次: index 方向確定 |
+| 2026-12-08 | 3-4 完了。OBS の index 0 = 最背面という obs-websocket 仕様に合わせ、最前面を scene item 数 - 1 とする純粋テストを固定。実 OBS での最前面目視は人間確認へ。次: endpoint 変更で OBS URL 更新 |
+| 2026-12-08 | 3-5 完了。port 候補確定後の URL 構築、token 変更時の OBS URL 更新、OBS 不在でも設定保存を継続する非致命的 refresh を実装。token patch / output URL 更新 tests、Rust 79 pass、overlay 36 pass、fmt / clippy clean。次: debug bundle と M3 受け入れ |
+| 2026-12-08 | M3 受け入れ完了。実 OBS の目視だけ PENDING_HUMAN として分離し、Rust 79 tests / overlay 36 tests / fmt / clippy / debug `.app` 54.75 MiB / `.dmg` 12.44 MiB を確認。tag m3。次: M4 GUI 監査 |
+| 2026-12-08 | 4-1 完了。SPEC §10 の全コントロールを既存 GUI と照合し、不足していたログフォルダ操作を追加。Rust 80 tests / overlay 36 tests / JS syntax 緑。次: 4-2 即時アクションと 4-5 状態表示 |
+| 2026-12-08 | 4-2 完了。ブラウザで一時停止 / 再開の `data-paused` とボタン状態、テストコメントの描画、クリア直後の除去を確認。次: 4-5 キュー・遅延・ローカルドロップ表示 |
+| 2026-12-08 | 4-5 完了。OBS クライアントの `onScreen` / `queued` / `droppedLocal` / `displayDelayMs` を status に集約し、GUI にキュー・表示遅延・ローカルドロップを追加。遅延未受信時の巨大値を防止。Rust 81 / overlay 36 / clippy clean、metrics strip を実画面確認。次: 4-6 診断 |
+| 2026-12-08 | 4-6 完了。OBS 診断を設定ファイル検出ではなく `ensure` による実接続・シーン・ソース確認へ変更し、失敗時の「OBS に追加」から設定を再実行して再診断する導線を追加。ブラウザで 7 項目とアクションを確認。次: 4-3 NG 編集 |
+| 2026-12-08 | 4-3 完了。ブラウザで NG ワード 2 件 + NG ユーザー 2 件を保存し、1 ワード削除後の 3 件表示と保存済み入力値を確認。pipeline の NG / 連投 tests も緑。次: 4-4 ホット適用 |
+| 2026-12-08 | 4-4 完了。ブラウザで opacity 0.4 / stroke 0.08em / Hiragino の CSS 変数が 350ms 後にプレビューへ反映され、単色 #ff6600 の新規コメントが `rgb(255, 102, 0)` で描画されることを確認。次: M4 受け入れ |
+| 2026-12-08 | M4 受け入れ完了。Rust 82 tests / overlay 36 tests / fmt / clippy clean、debug `.app` 54.77 MiB / `.dmg` 12.44 MiB。全 GUI 操作・即時反映・7 状態指標・診断 7 項目を確認。tag m4。次: M5 配布 |
+| 2026-12-08 | 5-1 完了。M4 状態の `cargo fmt --check` / clippy -D warnings / Rust 82 tests / overlay 36 tests / 全 JS syntax が緑。次: Windows / macOS CI |
+| 2026-12-08 | 5-2 完了。macOS 品質検査と windows-latest / macos-latest のネイティブ NSIS / DMG ビルド・artifact 保存を `.github/workflows/ci.yml` に定義。次: macOS 署名・公証 |
+| 2026-12-08 | 5-3 完了。macOS 証明書・公証 secrets が揃う場合だけ Tauri の署名・公証を実行し、署名検証・Gatekeeper 評価・staple 検証まで行う条件分岐を追加。未設定時は未署名 DMG。次: Windows 署名手順 |
+| 2026-12-08 | 5-4 完了。`docs/SIGNING.md` に macOS secrets と、Windows PFX の secret 化・証明書ストア取込・Tauri config overlay・NSIS / app の signtool 検証・SmartScreen の注意を文書化。実署名は人間確認へ。次: README / OBS / TOS |
+| 2026-12-08 | 5-5 完了。README を実装済み機能・必要環境・ビルド・操作・配布注意へ刷新し、`docs/OBS.md` の自動 / 手動設定と `docs/TOS.md` の Innertube・データ取扱い・第三者サービス注意を追加。次: 自動更新 |
+| 2026-12-08 | 5-6 完了。updater 2.12.0 固定、build 時 endpoint / 公開鍵、24 時間 gate、Live 中拒否、保留通知、更新ダイアログ、署名済みリリース候補 workflow、`latest.json` 生成、鍵運用文書を追加。Rust 89 tests / overlay + helper 37 tests / fmt / clippy / JS / YAML / JSON clean。使い捨て鍵で `.app.tar.gz` 14.26 MiB + `.sig` 生成、960×720 / 720×540 のダイアログ表示、更新 plugin 有効 app の起動を確認。次: 最終 debug bundle |
+| 2026-12-08 | 5-7 / M5 受け入れ完了。通常設定の `cargo tauri build --debug` で未署名 `.app` 60.73 MiB / `.dmg` 13.80 MiB を生成し、実アプリ起動と `/healthz` を確認。CI、署名手順、利用文書、自動更新設定、ローカル配布物の必須条件を自己点検。次: 資格情報保有者が署名・Release・実更新を確認（M6 未着手） |
+| 2026-12-08 | 6-1 完了。色の正規化・ティア推定・ピン時間・スクロール前景色・装飾幅を純粋 helper 化し、ピンを専用 flex レイヤーへ移動。`node --test overlay/` は 40 pass / 0 fail。ブラウザで scroll 4 件の背景色、pin 2 枠 + 2 キュー、off 4 件ドロップ、例外 0 を確認。次: 削除 4 箇所と固定帯予約 |
+| 2026-12-08 | 6-2 完了。削除対象収集を pure helper 化し、scroll / queue / pin / pinQueue / fixed を同一経路で除去。削除 ID と BAN 作者の LRU tombstone、hello 反映、known 清理、固定帯の再構築を追加。`node --test overlay/` は 44 pass / 0 fail。ブラウザで `delete` / `deleteAuthor` 後に対象 5 領域と known が空、再受信なし、例外 0 を確認。次: VOD replay source |
+| 2026-12-08 | 6-3 完了。凍結 replay 設定と既存 `connect(url)` を使う JSONL source を追加し、`replay:///...` で時刻順再生、ID 名前空間化、最終 `Ended`、キャンセル、不正行を実装。Rust 95 tests / overlay + helper 45 tests、fmt / clippy / JS syntax 緑。`replay:///...` のブラウザ入力・overflow 0 を確認。debug app 61.00 MiB / DMG 13.87 MiB を再生成。次: 公式 Data API モードの契約照合 |
+| 2026-12-08 | 6-4 / M6 受け入れ完了。公式 Data API は API キー入力・安全な保存、認証、クォータ表示に必要な設定キーが凍結スキーマにないため、契約変更なしでは構成不能と判定し `DECISIONS.md` に記録。M6 の任意項目を自己点検し tag m6。 |

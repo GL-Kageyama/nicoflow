@@ -1,0 +1,322 @@
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use serde_json::Value;
+use tauri::State;
+
+use crate::config::{self, Config, FieldError};
+use crate::doctor::{self, Check};
+use crate::output::{obs::ObsState, EnsureResult, Output};
+use crate::source;
+use crate::state::{
+    now_ms, AppState, Author, ChatComment, ConnStatus, Event, MessageKind, ObsSnapshot, Run,
+    ServerStats, Snapshot,
+};
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatusSnapshot {
+    pub status: ConnStatus,
+    pub stats: ServerStats,
+    pub paused: bool,
+    pub dropped_local: u64,
+    pub display_delay_ms: u64,
+}
+
+pub async fn snapshot(state: &Arc<AppState>) -> Snapshot {
+    let config = state.config();
+    let obs_state = state.obs.state().await;
+    let (obs_view, obs_message) = match obs_state {
+        ObsState::Disconnected { .. } => (
+            "disconnected",
+            Some("OBS の自動設定を開始できます。".to_string()),
+        ),
+        ObsState::Authenticated => ("busy", Some("OBS のシーンを確認しています。".to_string())),
+        ObsState::Ready { scene, .. } => (
+            "ready",
+            Some(format!("{} のソース: {}", scene, config.obs.source_name)),
+        ),
+        ObsState::Failed { reason } => (
+            "manual",
+            Some(format!(
+                "OBS に自動で追加できませんでした。{}\n手動設定用 URL を利用できます。",
+                reason
+            )),
+        ),
+    };
+    Snapshot {
+        config: (*config).clone(),
+        status: state.current_status(),
+        obs: ObsSnapshot {
+            state: obs_view.into(),
+            source_name: config.obs.source_name.clone(),
+            message: obs_message,
+        },
+        last_url: state.last_url.lock().clone(),
+        paused: state.paused.load(Ordering::Relaxed),
+        overlay_url: state.overlay_url(true),
+        warnings: state.startup_warnings.lock().clone(),
+    }
+}
+
+pub fn status_snapshot(state: &Arc<AppState>) -> StatusSnapshot {
+    let metrics = state.obs_client_metrics();
+    StatusSnapshot {
+        status: state.current_status(),
+        stats: state.stats(),
+        paused: state.paused.load(Ordering::Relaxed),
+        dropped_local: metrics.dropped_local,
+        display_delay_ms: metrics.display_delay_ms,
+    }
+}
+
+pub async fn apply_config_patch(
+    state: &Arc<AppState>,
+    patch: &Value,
+) -> Result<Config, Vec<FieldError>> {
+    let previous = state.config();
+    let next = config::merge_patch(&previous, patch)?;
+    config::save_to(&state.config_path, &next).map_err(|error| {
+        vec![FieldError {
+            path: "config".into(),
+            message: error.to_string(),
+        }]
+    })?;
+    state.set_config(next.clone());
+    let _ = state.hub.send(Event::Config {
+        config: next.clone(),
+    });
+    if previous.server.token != next.server.token {
+        if let Err(error) = state.refresh_obs_endpoint().await {
+            tracing::warn!(%error, "OBS source endpoint refresh failed; manual setup remains available");
+        }
+    }
+    Ok(next)
+}
+
+pub fn test_comment(text: &str) -> Option<ChatComment> {
+    let text: String = text.trim().chars().take(200).collect();
+    if text.is_empty() {
+        return None;
+    }
+    Some(ChatComment {
+        id: format!("test:{}", now_ms()),
+        received_at: now_ms(),
+        author: Author {
+            id: "test:local".into(),
+            name: "テスト".into(),
+            name_color: None,
+            is_owner: false,
+            is_moderator: false,
+            is_member: false,
+            member_months: None,
+        },
+        runs: vec![Run::Text { text: text.clone() }],
+        text,
+        superchat: None,
+        membership: None,
+        kind: MessageKind::Text,
+    })
+}
+
+#[tauri::command]
+pub async fn get_snapshot(state: State<'_, Arc<AppState>>) -> Result<Snapshot, String> {
+    Ok(snapshot(&state).await)
+}
+
+#[tauri::command]
+pub async fn connect(state: State<'_, Arc<AppState>>, url: String) -> Result<(), String> {
+    let url = url.trim();
+    if url == "mock://demo" {
+        source::start_mock(&state);
+        return Ok(());
+    }
+    source::connect_url(&state, url).map_err(|error| error.user_message().into())
+}
+
+#[tauri::command]
+pub async fn disconnect(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    source::stop(&state);
+    let _ = state.hub.send(Event::Clear);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_status(state: State<'_, Arc<AppState>>) -> Result<StatusSnapshot, String> {
+    Ok(status_snapshot(&state))
+}
+
+#[tauri::command]
+pub async fn run_diagnostics(state: State<'_, Arc<AppState>>) -> Result<Vec<Check>, String> {
+    Ok(doctor::run(&state).await)
+}
+
+#[tauri::command]
+pub async fn set_config(
+    state: State<'_, Arc<AppState>>,
+    patch: Value,
+) -> Result<Config, Vec<FieldError>> {
+    apply_config_patch(&state, &patch).await
+}
+
+#[tauri::command]
+pub async fn send_test(state: State<'_, Arc<AppState>>, text: String) -> Result<(), String> {
+    let comment = test_comment(&text).ok_or_else(|| "コメントが空です".to_string())?;
+    state.counters.received.fetch_add(1, Ordering::Relaxed);
+    state.counters.sent.fetch_add(1, Ordering::Relaxed);
+    let _ = state.hub.send(Event::Chat(comment));
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn clear(state: State<'_, Arc<AppState>>) -> Result<(), String> {
+    let _ = state.hub.send(Event::Clear);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_paused(state: State<'_, Arc<AppState>>, paused: bool) -> Result<(), String> {
+    state.paused.store(paused, Ordering::Relaxed);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn obs_manual_url(state: State<'_, Arc<AppState>>) -> Result<String, String> {
+    Ok(state.overlay_url(false))
+}
+
+#[tauri::command]
+pub async fn obs_setup(state: State<'_, Arc<AppState>>) -> Result<EnsureResult, String> {
+    state
+        .obs
+        .ensure()
+        .await
+        .map_err(|error| format!("{}\n{}", error.user_message(), error.reason()))
+}
+
+fn log_directory() -> Result<PathBuf, String> {
+    let config_path = config::path();
+    let parent = config_path
+        .parent()
+        .ok_or_else(|| "ログフォルダの場所を特定できません".to_string())?;
+    Ok(parent.join("logs"))
+}
+
+#[tauri::command]
+pub async fn open_logs() -> Result<(), String> {
+    let directory = log_directory()?;
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| format!("ログフォルダを作成できません: {error}"))?;
+
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = Command::new("explorer");
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut command = Command::new("xdg-open");
+
+    command
+        .arg(&directory)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("ログフォルダを開けません: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use serde_json::json;
+
+    use super::*;
+
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_state() -> (Arc<AppState>, PathBuf) {
+        let sequence = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "nicoflow-command-test-{}-{sequence}.json",
+            std::process::id(),
+        ));
+        (
+            AppState::with_config_path(Config::default(), 8787, path.clone()),
+            path,
+        )
+    }
+
+    #[tokio::test]
+    async fn config_patch_updates_and_persists() {
+        let (state, path) = temp_state();
+        let config = apply_config_patch(&state, &json!({"overlay":{"durationMs":7000}}))
+            .await
+            .expect("patch");
+        assert_eq!(config.overlay.duration_ms, 7000);
+        let (loaded, warnings) = config::load_from(&path);
+        assert!(warnings.is_empty());
+        assert_eq!(loaded.overlay.duration_ms, 7000);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn token_patch_updates_the_manual_url_without_requiring_obs() {
+        let (state, path) = temp_state();
+        let next = apply_config_patch(&state, &json!({"server":{"token":"new-token"}}))
+            .await
+            .expect("token patch");
+
+        assert_eq!(next.server.token, "new-token");
+        assert_eq!(
+            state.overlay_url(false),
+            "http://127.0.0.1:8787/overlay?token=new-token"
+        );
+        let (loaded, warnings) = config::load_from(&path);
+        assert!(warnings.is_empty());
+        assert_eq!(loaded.server.token, "new-token");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn log_directory_is_beside_the_config_file() {
+        let directory = log_directory().expect("log directory");
+        assert_eq!(
+            directory.file_name().and_then(|name| name.to_str()),
+            Some("logs")
+        );
+        assert_eq!(
+            directory.parent(),
+            config::path().parent(),
+            "logs remain inside the per-user config directory"
+        );
+    }
+
+    #[test]
+    fn test_comment_rejects_empty_and_limits_length() {
+        assert!(test_comment("  ").is_none());
+        let comment = test_comment(&"あ".repeat(300)).expect("comment");
+        assert_eq!(comment.text.chars().count(), 200);
+    }
+
+    #[tokio::test]
+    async fn snapshot_contains_preview_url_and_warning_message() {
+        let (state, _path) = temp_state();
+        state.startup_warnings.lock().push("warning".into());
+        let snapshot = snapshot(&state).await;
+        assert!(snapshot.overlay_url.contains("preview=1"));
+        assert_eq!(snapshot.warnings, ["warning"]);
+        assert_eq!(snapshot.obs.state, "disconnected");
+    }
+
+    #[test]
+    fn status_snapshot_uses_camel_case_contract() {
+        let (state, _path) = temp_state();
+        let value = serde_json::to_value(status_snapshot(&state)).expect("status");
+        assert_eq!(value["status"]["state"], "idle");
+        assert_eq!(value["stats"]["droppedChannel"], 0);
+        assert_eq!(value["paused"], false);
+        assert_eq!(value["droppedLocal"], 0);
+        assert_eq!(value["displayDelayMs"], 0);
+    }
+}

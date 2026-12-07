@@ -1,0 +1,107 @@
+{
+  "continuationContents": {
+    "liveChatContinuation": {
+      "actions": [
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatTextMessageRenderer": {
+                "id": "message-1",
+                "authorExternalChannelId": "UC-author-1",
+                "authorName": {
+                  "simpleText": "配信者"
+                },
+                "authorNameTextColor": 4294901760,
+                "authorBadges": [
+                  {
+                    "liveChatAuthorBadgeRenderer": {
+                      "tooltip": "Owner"
+                    }
+                  }
+                ],
+                "message": {
+                  "runs": [
+                    {
+                      "text": "こんにちは！"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatTextMessageRenderer": {
+                "id": "message-2",
+                "authorExternalChannelId": "UC-author-2",
+                "authorName": {
+                  "simpleText": "初見"
+                },
+                "authorBadges": [],
+                "message": {
+                  "runs": [
+                    {
+                      "text": "ナイス"
+                    },
+                    {
+                      "emoji": {
+                        "emojiId": "nico",
+                        "shortcuts": [
+                          ":nico:"
+                        ],
+                        "image": {
+                          "thumbnails": [
+                            {
+                              "url": "https://yt3.ggpht.com/nico.png"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatTextMessageRenderer": {
+                "id": "message-3",
+                "authorExternalChannelId": "UC-author-3",
+                "authorName": {
+                  "simpleText": "常連"
+                },
+                "authorBadges": [
+                  {
+                    "liveChatAuthorBadgeRenderer": {
+                      "tooltip": "Member (12 months)"
+                    }
+                  }
+                ],
+                "message": {
+                  "runs": [
+                    {
+                      "text": "888888"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ],
+      "continuations": [
+        {
+          "invalidationContinuationData": {
+            "continuation": "next-token",
+            "timeoutMs": 3000
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,196 @@
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{App, AppHandle, Emitter, Manager, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+use crate::output::Output;
+use crate::state::{AppState, Event};
+use crate::update::{self, RuntimeUpdateConfig};
+
+const MAIN_WINDOW: &str = "main";
+const TRAY_ID: &str = "nicoflow-tray";
+const HOTKEY: &str = "CommandOrControl+Shift+P";
+
+pub fn run() {
+    let updater_config = match update::runtime_config() {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::warn!(%error, "automatic update configuration is disabled");
+            None
+        }
+    };
+
+    let mut builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(
+            |app, _arguments, _working_directory| {
+                show_main_window(app);
+            },
+        ))
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        toggle_pause(app);
+                    }
+                })
+                .build(),
+        );
+
+    if let Some(config) = &updater_config {
+        builder = builder.plugin(
+            tauri_plugin_updater::Builder::new()
+                .pubkey(config.pubkey.clone())
+                .build(),
+        );
+    }
+
+    builder
+        .manage(update::PendingUpdate::default())
+        .setup(move |app| setup(app, updater_config))
+        .invoke_handler(tauri::generate_handler![
+            crate::commands::get_snapshot,
+            crate::commands::get_status,
+            crate::commands::run_diagnostics,
+            crate::commands::connect,
+            crate::commands::disconnect,
+            crate::commands::set_config,
+            crate::commands::send_test,
+            crate::commands::clear,
+            crate::commands::set_paused,
+            crate::commands::obs_manual_url,
+            crate::commands::obs_setup,
+            crate::commands::open_logs,
+            crate::update::get_update_notice,
+            crate::update::install_update,
+        ])
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("failed to run NicoFlow");
+}
+
+fn setup(
+    app: &mut App,
+    updater_config: Option<RuntimeUpdateConfig>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut config, mut warnings) = crate::config::load();
+    let preferred = config.server.port;
+    let (listener, port) = tauri::async_runtime::block_on(crate::server::bind_port(preferred))?;
+    if port != preferred {
+        config.server.port = port;
+        if let Err(error) = crate::config::save(&config) {
+            warnings.push(format!(
+                "使用中のポートを設定へ保存できませんでした: {error}"
+            ));
+        }
+    }
+    let state = AppState::with_config_path(config, port, crate::config::path());
+    state.startup_warnings.lock().extend(warnings);
+    app.manage(state.clone());
+    update::spawn_startup_check(app.handle().clone(), state.clone(), updater_config);
+
+    let auto_connect = state.config().app.auto_connect;
+    let auto_obs_setup = state.config().obs.auto_setup;
+    let last_url = state.last_url.lock().clone();
+    let auto_state = state.clone();
+    let server_state = state.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = crate::server::serve(server_state, listener).await {
+            tracing::error!(%error, "local server stopped");
+        }
+    });
+    if auto_obs_setup {
+        let obs = state.obs.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = obs.ensure().await {
+                tracing::info!(%error, "OBS automatic setup was not available");
+            }
+        });
+    }
+    if auto_connect && !last_url.is_empty() {
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = crate::source::connect_url(&auto_state, &last_url) {
+                tracing::warn!(%error, "automatic source connection failed");
+            }
+        });
+    }
+
+    build_tray(app)?;
+    if let Err(error) = app.global_shortcut().register(HOTKEY) {
+        tracing::warn!(%error, "global pause shortcut could not be registered");
+    }
+    Ok(())
+}
+
+fn build_tray(app: &mut App) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "表示", true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause", "一時停止", true, None::<&str>)?;
+    let clear = MenuItem::with_id(app, "clear", "クリア", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&show, &pause, &clear, &separator, &quit])?;
+
+    let pause_for_menu = pause.clone();
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("NicoFlow")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, event| match event.id().as_ref() {
+            "show" => show_main_window(app),
+            "pause" => {
+                let paused = toggle_pause(app);
+                let _ = pause_for_menu.set_text(if paused { "再開" } else { "一時停止" });
+            }
+            "clear" => clear_comments(app),
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn toggle_pause(app: &AppHandle) -> bool {
+    let Some(state) = app.try_state::<Arc<AppState>>() else {
+        return false;
+    };
+    let paused = !state.paused.load(Ordering::Relaxed);
+    state.paused.store(paused, Ordering::Relaxed);
+    let _ = app.emit("pause", paused);
+    paused
+}
+
+fn clear_comments(app: &AppHandle) {
+    if let Some(state) = app.try_state::<Arc<AppState>>() {
+        let _ = state.hub.send(Event::Clear);
+    }
+    let _ = app.emit("clear", ());
+}

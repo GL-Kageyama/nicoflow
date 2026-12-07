@@ -1,0 +1,18 @@
+{
+  "continuationContents": {
+    "liveChatContinuation": {
+      "actions": [
+        {
+          "markChatItemAsDeletedAction": {
+            "targetItemId": "message-1"
+          }
+        },
+        {
+          "markChatItemsByAuthorAsDeletedAction": {
+            "targetChannelId": "UC-author-2"
+          }
+        }
+      ]
+    }
+  }
+}

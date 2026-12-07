@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default NicoFlow window permissions","local":true,"windows":["main"],"permissions":["core:default","updater:default"]}}

@@ -1,0 +1,29 @@
+{
+  "continuationContents": {
+    "liveChatContinuation": {
+      "actions": [
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatUnknownRenderer": {
+                "id": "unknown",
+                "message": {
+                  "runs": [
+                    {
+                      "text": "unknown"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "unexpectedAction": {
+            "nested": true
+          }
+        }
+      ]
+    }
+  }
+}
