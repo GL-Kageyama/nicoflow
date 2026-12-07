@@ -7,3 +7,4 @@
 | 2026-12-08 | 0-2/0-3 完了。§9.1 の式と 12 ケース。`node --test overlay/` は 12 pass / 0 fail。次: 0-4 measure.js |
 | 2026-12-08 | 0-4 完了。フォント待ち・500 件キャッシュ・絵文字 1em。`node --test overlay/` は 17 pass / 0 fail。次: render / CSS |
 | 2026-12-08 | 0-5 完了。textContent の DOM 構築、絵文字ホスト制限、縁取り・透過 CSS。19 pass / 0 fail。次: main.js / fixed.js |
+| 2026-12-08 | 0-8 完了。ue / shita / naka の行予約・期限・追い出し・時刻シフト。25 pass / 0 fail。次: メインループ |

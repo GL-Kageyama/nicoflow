@@ -1,2 +1,2 @@
 current: M0 / task 0-6
-直近メモ: render.js / style.css / index.html と URL 制限テストが完了。ループ実装へ進む。
+直近メモ: FixedManager を含む 25 テストが通過。メインループへ進む。
