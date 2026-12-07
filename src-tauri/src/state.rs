@@ -283,7 +283,7 @@ impl AppState {
     }
 
     pub fn set_status(&self, status: ConnStatus) {
-        let _ = self.status.send(status.clone());
+        self.status.send_replace(status.clone());
         let _ = self.hub.send(Event::Status { state: status });
     }
 

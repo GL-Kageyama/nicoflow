@@ -5,8 +5,9 @@ use async_trait::async_trait;
 use thiserror::Error;
 use tokio::sync::mpsc::{self, Sender};
 
+use crate::config;
 use crate::pipeline;
-use crate::state::{AppState, ConnStatus, ErrorKind, Event, Session};
+use crate::state::{AppState, ConnStatus, Event, Session};
 
 pub mod innertube;
 pub mod mock;
@@ -18,7 +19,7 @@ pub trait Source: Send + 'static {
 }
 
 pub fn spawn(state: &Arc<AppState>, source: Box<dyn Source>, video_id: String, url: String) {
-    stop(state);
+    cancel_session(state);
     state.hub.send(Event::Clear).ok();
 
     let (tx, mut rx) = mpsc::channel(1024);
@@ -29,37 +30,35 @@ pub fn spawn(state: &Arc<AppState>, source: Box<dyn Source>, video_id: String, u
     let final_cancel = cancel.clone();
 
     let join = tokio::spawn(async move {
-        let source_task = tokio::spawn(async move {
+        let source_future = async move {
             let mut source = source;
             source.run(tx, source_cancel).await
-        });
+        };
+        tokio::pin!(source_future);
 
-        while let Some(event) = rx.recv().await {
-            if matches!(event, Event::Status { .. }) {
-                if let Event::Status { state } = event {
-                    pipeline_state.set_status(state);
+        let result = loop {
+            tokio::select! {
+                result = &mut source_future => break result,
+                event = rx.recv() => {
+                    match event {
+                        Some(event) => handle_event(event, &pipeline_state),
+                        None => break source_future.await,
+                    }
                 }
-                continue;
             }
-            if let Some(event) = pipeline::process(event, &pipeline_state) {
-                pipeline_state.counters.sent.fetch_add(1, Ordering::Relaxed);
-                let _ = pipeline_state.hub.send(event);
-            }
+        };
+        while let Ok(event) = rx.try_recv() {
+            handle_event(event, &pipeline_state);
         }
 
         if final_cancel.load(Ordering::Relaxed) {
             return;
         }
-        match source_task.await {
-            Ok(Ok(())) => final_state.set_status(ConnStatus::Ended),
-            Ok(Err(SourceError::Cancelled)) => {}
-            Ok(Err(SourceError::Ended)) => final_state.set_status(ConnStatus::Ended),
-            Ok(Err(error)) => final_state.set_status(innertube::error_status(&error)),
-            Err(error) => final_state.set_status(ConnStatus::Error {
-                kind: ErrorKind::Internal,
-                message: "コメント取得タスクが停止しました。".into(),
-                hint: Some(format!("NicoFlow を再起動してください: {error}")),
-            }),
+        match result {
+            Ok(()) => final_state.set_status(ConnStatus::Ended),
+            Err(SourceError::Cancelled) => {}
+            Err(SourceError::Ended) => final_state.set_status(ConnStatus::Ended),
+            Err(error) => final_state.set_status(innertube::error_status(&error)),
         }
 
         let should_clear = final_state
@@ -81,12 +80,28 @@ pub fn spawn(state: &Arc<AppState>, source: Box<dyn Source>, video_id: String, u
     });
 }
 
-pub fn stop(state: &Arc<AppState>) {
+fn handle_event(event: Event, state: &Arc<AppState>) {
+    match event {
+        Event::Status { state: status } => state.set_status(status),
+        event => {
+            if let Some(event) = pipeline::process(event, state) {
+                state.counters.sent.fetch_add(1, Ordering::Relaxed);
+                let _ = state.hub.send(event);
+            }
+        }
+    }
+}
+
+fn cancel_session(state: &Arc<AppState>) {
     let previous = state.session.lock().take();
     if let Some(session) = previous {
         session.cancel.store(true, Ordering::Relaxed);
         session.join.abort();
     }
+}
+
+pub fn stop(state: &Arc<AppState>) {
+    cancel_session(state);
     state.set_status(ConnStatus::Idle);
 }
 
@@ -97,6 +112,35 @@ pub fn start_mock(state: &Arc<AppState>) {
         "mock:demo".into(),
         "mock://demo".into(),
     );
+}
+
+pub fn connect_url(state: &Arc<AppState>, url: &str) -> Result<(), SourceError> {
+    let url = url.trim();
+    let video_id = match innertube::extract_video_id(url) {
+        Ok(video_id) => video_id,
+        Err(error) => {
+            stop(state);
+            state.set_status(innertube::error_status(&error));
+            return Err(error);
+        }
+    };
+    let mut config = (*state.config()).clone();
+    config.source.kind = config::SourceKind::Innertube;
+    config.source.url = url.to_owned();
+    if let Err(error) = config::save_to(&state.config_path, &config) {
+        tracing::warn!(%error, "connected source URL could not be persisted");
+    }
+    state.set_config(config.clone());
+    *state.last_url.lock() = url.to_owned();
+    state.set_status(ConnStatus::Resolving);
+    let _ = state.hub.send(Event::Config { config });
+    spawn(
+        state,
+        Box::new(innertube::Innertube::new(video_id.clone(), "ja".into())),
+        video_id,
+        url.to_owned(),
+    );
+    Ok(())
 }
 
 pub fn extract_video_id_candidate(input: &str) -> Result<String, SourceError> {
@@ -211,5 +255,55 @@ mod tests {
         assert!(state.counters.received.load(Ordering::Relaxed) >= 1);
         stop(&state);
         assert!(state.session.lock().is_none());
+    }
+
+    #[tokio::test]
+    async fn completed_source_ends_and_clears_the_session() {
+        let state = AppState::new(Config::default(), 8787);
+        let mut events = state.hub.subscribe();
+        spawn(
+            &state,
+            Box::new(mock::Mock::fixed(0, 1)),
+            "mock:end".into(),
+            "mock://end".into(),
+        );
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let mut ended = false;
+        while tokio::time::Instant::now() < deadline {
+            let Ok(Ok(event)) =
+                tokio::time::timeout(Duration::from_millis(250), events.recv()).await
+            else {
+                continue;
+            };
+            if matches!(
+                event,
+                Event::Status {
+                    state: ConnStatus::Ended
+                }
+            ) {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended);
+        assert!(state.session.lock().is_none());
+    }
+
+    #[test]
+    fn invalid_url_sets_the_error_status() {
+        let state = AppState::new(Config::default(), 8787);
+        assert!(connect_url(&state, "https://example.com/not-live").is_err());
+        assert!(
+            matches!(
+                state.current_status(),
+                ConnStatus::Error {
+                    kind: crate::state::ErrorKind::InvalidUrl,
+                    ..
+                }
+            ),
+            "{:?}",
+            state.current_status()
+        );
     }
 }

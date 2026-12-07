@@ -97,7 +97,7 @@ pub async fn connect(state: State<'_, Arc<AppState>>, url: String) -> Result<(),
         source::start_mock(&state);
         return Ok(());
     }
-    Err("YouTube URL の接続は次の状態管理タスクで有効になります".into())
+    source::connect_url(&state, url).map_err(|error| error.user_message().into())
 }
 
 #[tauri::command]

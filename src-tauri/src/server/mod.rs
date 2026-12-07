@@ -65,6 +65,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/overlay/", get(overlay_index))
         .route("/overlay/{file}", get(overlay_asset))
         .route("/ws", get(ws_handler))
+        .route("/{file}", get(overlay_root_asset))
         .route("/api/config", get(api_config_get).patch(api_config_patch))
         .route("/api/status", get(api_status))
         .route("/api/test", post(api_test))
@@ -107,15 +108,16 @@ async fn overlay_index(
     asset_response(OVERLAY_INDEX, "text/html; charset=utf-8")
 }
 
-async fn overlay_asset(
-    State(state): State<Arc<AppState>>,
-    Query(query): Query<AuthQuery>,
-    axum::extract::Path(file): axum::extract::Path<String>,
-) -> Response {
-    if !authorize(&state, query.token.as_deref()) {
-        return StatusCode::UNAUTHORIZED.into_response();
-    }
-    let (contents, content_type) = match file.as_str() {
+async fn overlay_asset(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    overlay_asset_response(&file)
+}
+
+async fn overlay_root_asset(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    overlay_asset_response(&file)
+}
+
+fn overlay_asset_response(file: &str) -> Response {
+    let (contents, content_type) = match file {
         "main.js" => (OVERLAY_MAIN, "text/javascript; charset=utf-8"),
         "lane.js" => (OVERLAY_LANE, "text/javascript; charset=utf-8"),
         "fixed.js" => (OVERLAY_FIXED, "text/javascript; charset=utf-8"),
@@ -388,6 +390,16 @@ mod tests {
             .to_str()
             .expect("header")
             .contains("no-store"));
+        for asset in ["main.js", "style.css"] {
+            let root = reqwest::get(format!("{base}/{asset}"))
+                .await
+                .expect("root overlay asset");
+            assert_eq!(root.status(), ClientStatus::OK);
+            let nested = reqwest::get(format!("{base}/overlay/{asset}"))
+                .await
+                .expect("nested overlay asset");
+            assert_eq!(nested.status(), ClientStatus::OK);
+        }
         task.abort();
     }
 

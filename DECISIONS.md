@@ -8,4 +8,6 @@
 - コマンドの最終描画判断は overlay の既存決定論的パーサに残した。凍結された `ChatComment` / WS 契約には `CommandSpec` フィールドがなく、サーバで本文を書き換えると元のコマンド情報と runs が失われるため。Rust pipeline は同じ構文を検証し、コマンドだけの空本文を除外する。
 - GUI のデモ開始は凍結された `connect(url)` IPC を維持し、内部専用 URL `mock://demo` で mock source を選択する。native preview は server mock を WS で受け取るため `demo=1` を外し、ブラウザ fallback のみ従来の local demo を使う。
 - doctor のフォント判定は Rust ではなく GUI が `FontFaceSet` を調べて結果を差し替える。WebView のフォント状態は Rust から観測できず、推測で成功扱いにすると診断の意味がなくなるため。
+- 再接続のバックオフは乱数を使わず、試行回数から 80〜120% の決定的ジッタを作る。上限は仕様どおり 60 秒に固定する。
+- overlay の静的 JS / CSS は `/overlay/{file}` とルート直下 `/{file}` の両方でトークンなしに配信する。`/overlay` の相対 URL 解決ではルート直下を要求し、資産 URL はクエリのトークンを継承しないため。HTML と WS は引き続きトークン必須。
 

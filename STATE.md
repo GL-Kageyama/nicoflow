@@ -1,2 +1,2 @@
-current: M2 / task 2-6
-直近メモ: 7 項目の doctor API と GUI 診断パネルを追加。ブラウザで一覧描画とエラーなしを確認。次: 接続状態機械。
+current: M2 / completion
+直近メモ: 状態機械、自動接続、再接続バックオフを実装。実バンドルでデモ表示と診断 2/7 OK を確認。Rust 64 / overlay 36 / fmt / clippy / debug bundle が緑。次: 2-6 をコミットして m2 タグ。

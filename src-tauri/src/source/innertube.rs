@@ -19,11 +19,14 @@ AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
 pub struct Innertube {
     client: Client,
+    base_url: String,
     video_id: String,
     lang: String,
     api_key: String,
     client_version: String,
     continuation: Option<String>,
+    waiting_for_start: bool,
+    was_live: bool,
 }
 
 struct PollResult {
@@ -33,23 +36,30 @@ struct PollResult {
 
 impl Innertube {
     pub fn new(video_id: String, lang: String) -> Self {
+        Self::new_with_base(video_id, lang, "https://www.youtube.com")
+    }
+
+    fn new_with_base(video_id: String, lang: String, base_url: &str) -> Self {
         Self {
             client: Client::builder()
                 .timeout(Duration::from_secs(15))
                 .build()
                 .unwrap_or_else(|_| Client::new()),
+            base_url: base_url.trim_end_matches('/').into(),
             video_id,
             lang,
             api_key: String::new(),
             client_version: String::new(),
             continuation: None,
+            waiting_for_start: false,
+            was_live: false,
         }
     }
 
     pub async fn resolve(&mut self) -> Result<(), SourceError> {
         let url = format!(
-            "https://www.youtube.com/live_chat?is_popout=1&v={}&hl={}",
-            self.video_id, self.lang
+            "{}/live_chat?is_popout=1&v={}&hl={}",
+            self.base_url, self.video_id, self.lang
         );
         let response = self
             .client
@@ -70,14 +80,16 @@ impl Innertube {
             .ok_or_else(|| SourceError::Parse("ytInitialData not found".into()))?;
         let initial = serde_json::from_str::<Value>(initial_text)
             .map_err(|error| SourceError::Parse(error.to_string()))?;
-        if is_live(&initial) == Some(false) {
-            return Err(SourceError::Ended);
-        }
-        let continuation = live_continuation(&initial).ok_or(SourceError::ChatDisabled)?;
+        let continuation = match live_continuation(&initial) {
+            Some(continuation) => continuation,
+            None if self.was_live => return Err(SourceError::Ended),
+            None => return Err(SourceError::ChatDisabled),
+        };
 
         self.api_key = api_key;
         self.client_version = client_version;
         self.continuation = Some(continuation);
+        self.waiting_for_start = is_live(&initial) == Some(false);
         Ok(())
     }
 
@@ -98,7 +110,10 @@ impl Innertube {
         });
         let response = self
             .client
-            .post("https://www.youtube.com/youtubei/v1/live_chat/get_live_chat")
+            .post(format!(
+                "{}/youtubei/v1/live_chat/get_live_chat",
+                self.base_url
+            ))
             .query(&[("key", self.api_key.as_str()), ("prettyPrint", "false")])
             .header("cookie", "SOCS=CAI")
             .header("user-agent", USER_AGENT)
@@ -123,9 +138,7 @@ impl Innertube {
     }
 
     async fn backoff(&self, attempt: u32, cancel: &AtomicBool) -> bool {
-        let delay = 1000_u64
-            .saturating_mul(2_u64.saturating_pow(attempt.saturating_sub(1).min(6)))
-            .min(60_000);
+        let delay = backoff_delay(attempt);
         for _ in 0..delay / 100 {
             if cancel.load(Ordering::Relaxed) {
                 return false;
@@ -147,13 +160,17 @@ impl Source for Innertube {
         self.resolve().await?;
         let _ = tx
             .send(Event::Status {
-                state: ConnStatus::Connecting,
+                state: if self.waiting_for_start {
+                    ConnStatus::WaitingForStart
+                } else {
+                    ConnStatus::Connecting
+                },
             })
             .await;
 
         let mut failures = 0_u32;
         let mut parse_failures = 0_u32;
-        let mut first_poll = true;
+        let mut live_announced = false;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(SourceError::Cancelled);
@@ -165,6 +182,7 @@ impl Source for Innertube {
                     Err(error) if error.is_fatal() => return Err(error),
                     Err(error) => {
                         failures += 1;
+                        live_announced = false;
                         if matches!(error, SourceError::Parse(_)) {
                             parse_failures += 1;
                             if parse_failures >= 3 {
@@ -178,14 +196,34 @@ impl Source for Innertube {
                         continue;
                     }
                 }
+                let _ = tx
+                    .send(Event::Status {
+                        state: if self.waiting_for_start {
+                            ConnStatus::WaitingForStart
+                        } else {
+                            ConnStatus::Connecting
+                        },
+                    })
+                    .await;
             }
 
             match self.poll_once().await {
                 Ok(result) => {
                     failures = 0;
                     parse_failures = 0;
-                    if first_poll {
-                        first_poll = false;
+                    let has_user_message = result.actions.iter().any(|action| {
+                        matches!(
+                            action,
+                            ParsedAction::Chat(comment)
+                                if comment.kind != crate::state::MessageKind::Membership
+                        )
+                    });
+                    if self.waiting_for_start && has_user_message {
+                        self.waiting_for_start = false;
+                    }
+                    if !self.waiting_for_start && !live_announced {
+                        live_announced = true;
+                        self.was_live = true;
                         let _ = tx
                             .send(Event::Status {
                                 state: ConnStatus::Live { since: now_ms() },
@@ -207,6 +245,7 @@ impl Source for Innertube {
                 Err(error) if error.is_fatal() => return Err(error),
                 Err(error) => {
                     failures += 1;
+                    live_announced = false;
                     if matches!(error, SourceError::Parse(_)) {
                         parse_failures += 1;
                         if parse_failures >= 3 {
@@ -293,9 +332,7 @@ fn http_error(status: StatusCode) -> SourceError {
 }
 
 async fn send_reconnecting(tx: &Sender<Event>, attempt: u32, error: &SourceError) {
-    let next_in_ms = 1000_u64
-        .saturating_mul(2_u64.saturating_pow(attempt.saturating_sub(1).min(6)))
-        .min(60_000);
+    let next_in_ms = backoff_delay(attempt);
     let _ = tx
         .send(Event::Status {
             state: ConnStatus::Reconnecting {
@@ -305,6 +342,14 @@ async fn send_reconnecting(tx: &Sender<Event>, attempt: u32, error: &SourceError
             },
         })
         .await;
+}
+
+fn backoff_delay(attempt: u32) -> u64 {
+    let base = 1000_u64
+        .saturating_mul(2_u64.saturating_pow(attempt.saturating_sub(1).min(6)))
+        .min(60_000);
+    let jitter_percent = 80 + (u64::from(attempt).wrapping_mul(17) % 41);
+    (base.saturating_mul(jitter_percent) / 100).min(60_000)
 }
 
 async fn wait_for_cancel(cancel: &AtomicBool) {
@@ -332,6 +377,14 @@ pub fn error_status(error: &SourceError) -> ConnStatus {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use axum::extract::State;
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use tokio::net::TcpListener;
+
     use super::*;
 
     #[test]
@@ -372,6 +425,86 @@ mod tests {
         assert!(!instance.backoff(4, &cancel).await);
     }
 
+    #[test]
+    fn backoff_is_exponential_and_bounded() {
+        assert!((800..=1200).contains(&backoff_delay(1)));
+        assert!((1600..=2400).contains(&backoff_delay(2)));
+        assert!(backoff_delay(9) <= 60_000);
+    }
+
+    #[tokio::test]
+    async fn reports_waiting_before_an_upcoming_live_starts() {
+        let page = include_str!("../../../testdata/watch_basic.html")
+            .replace("\"isLive\": true", "\"isLive\": false");
+        let empty = include_str!("../../../testdata/live_chat_nocont.json");
+        let (base, task) = fake_youtube(page, empty.into(), false).await;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let source_cancel = cancel.clone();
+        let mut source = Innertube::new_with_base("dQw4w9WgXcQ".into(), "ja".into(), &base);
+        let source_task = tokio::spawn(async move { source.run(tx, source_cancel).await });
+
+        let mut waiting = false;
+        while let Ok(Some(Event::Status { state })) =
+            tokio::time::timeout(Duration::from_millis(500), rx.recv()).await
+        {
+            if matches!(state, ConnStatus::WaitingForStart) {
+                waiting = true;
+                break;
+            }
+        }
+        assert!(waiting);
+        cancel.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            source_task.await.expect("join"),
+            Err(SourceError::Cancelled)
+        ));
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn reconnects_after_a_transient_poll_failure() {
+        let page = include_str!("../../../testdata/watch_basic.html").to_owned();
+        let body = include_str!("../../../testdata/live_chat_basic.json").to_owned();
+        let (base, task) = fake_youtube(page, body, true).await;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let source_cancel = cancel.clone();
+        let mut source = Innertube::new_with_base("dQw4w9WgXcQ".into(), "ja".into(), &base);
+        let source_task = tokio::spawn(async move { source.run(tx, source_cancel).await });
+
+        let mut live_count = 0;
+        let mut saw_reconnecting = false;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(7);
+        while tokio::time::Instant::now() < deadline {
+            let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(4), rx.recv()).await
+            else {
+                break;
+            };
+            if let Event::Status { state } = event {
+                match state {
+                    ConnStatus::Live { .. } => live_count += 1,
+                    ConnStatus::Reconnecting { attempt, .. } => {
+                        assert_eq!(attempt, 1);
+                        saw_reconnecting = true;
+                    }
+                    _ => {}
+                }
+                if live_count == 2 {
+                    break;
+                }
+            }
+        }
+        assert!(saw_reconnecting);
+        assert_eq!(live_count, 2);
+        cancel.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            source_task.await.expect("join"),
+            Err(SourceError::Cancelled)
+        ));
+        task.abort();
+    }
+
     #[tokio::test]
     async fn optional_live_one_poll_smoke() {
         let Ok(url) = std::env::var("NICOFLOW_TEST_LIVE_URL") else {
@@ -381,5 +514,49 @@ mod tests {
         let mut source = Innertube::new(video_id, "ja".into());
         source.resolve().await.expect("resolve");
         source.poll_once().await.expect("one poll");
+    }
+
+    async fn fake_youtube(
+        page_html: String,
+        poll_body: String,
+        fail_once: bool,
+    ) -> (String, tokio::task::JoinHandle<()>) {
+        #[derive(Clone)]
+        struct Probe {
+            page: String,
+            body: String,
+            fail_once: bool,
+            polls: Arc<AtomicUsize>,
+        }
+
+        async fn page_handler(State(state): State<Probe>) -> String {
+            state.page
+        }
+
+        async fn poll_handler(State(state): State<Probe>) -> Response {
+            let count = state.polls.fetch_add(1, Ordering::Relaxed) + 1;
+            if state.fail_once && count == 2 {
+                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+            }
+            let value = serde_json::from_str::<Value>(&state.body).expect("fixture JSON");
+            Json(value).into_response()
+        }
+
+        let probe = Probe {
+            page: page_html,
+            body: poll_body,
+            fail_once,
+            polls: Arc::new(AtomicUsize::new(0)),
+        };
+        let app = Router::new()
+            .route("/live_chat", get(page_handler))
+            .route("/youtubei/v1/live_chat/get_live_chat", post(poll_handler))
+            .with_state(probe);
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("listen");
+        let port = listener.local_addr().expect("addr").port();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("server");
+        });
+        (format!("http://127.0.0.1:{port}"), task)
     }
 }

@@ -59,11 +59,21 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     state.startup_warnings.lock().extend(warnings);
     app.manage(state.clone());
 
+    let auto_connect = state.config().app.auto_connect;
+    let last_url = state.last_url.lock().clone();
+    let auto_state = state.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(error) = crate::server::serve(state, listener).await {
             tracing::error!(%error, "local server stopped");
         }
     });
+    if auto_connect && !last_url.is_empty() {
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = crate::source::connect_url(&auto_state, &last_url) {
+                tracing::warn!(%error, "automatic source connection failed");
+            }
+        });
+    }
 
     build_tray(app)?;
     if let Err(error) = app.global_shortcut().register(HOTKEY) {
