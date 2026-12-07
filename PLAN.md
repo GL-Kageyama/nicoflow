@@ -1,18 +1,21 @@
-# M4 Plan
+# M5 Plan
 
 | タスク | 完了条件 | 検証方法 |
 |---|---|---|
-| 4-1 全コントロール | SPEC §10 のフロー・見た目・内容・システム項目を GUI から操作できる | HTML/JS の操作監査、ブラウザ実操作 |
-| 4-2 即時アクション | 一時停止 / 再開、クリア、テストコメントがプレビューへ 1 秒以内に反映 | IPC / overlay tests、ブラウザ操作 |
-| 4-3 NG 編集 | NG ワード / NG ユーザーを追加・削除し、設定へ保存できる | config patch tests、ブラウザ操作 |
-| 4-4 ホット適用 | 速度・サイズ・透過・色・縁取り等の変更が再起動なしで反映 | overlay config tests、実ブラウザ確認 |
-| 4-5 状態表示 | 接続状態・受信件数・遅延・ドロップ / キュー数を文字で確認できる | status/stats contract tests、画面確認 |
-| 4-6 診断 | 7 項目と修正アクションを GUI で確認できる | diagnostics tests、ブラウザ確認 |
+| 5-1 検証ベースライン | fmt / clippy / Rust tests / overlay tests / JS syntax がすべて緑 | `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`、`node --test overlay/`、JS syntax check |
+| 5-2 CI ビルド | `windows-latest` / `macos-latest` がクリーンチェックアウトからネイティブビルドできる | workflow YAML の構文・runner・コマンド・artifact 定義監査 |
+| 5-3 macOS 署名・公証 | 資格情報がある場合だけ Developer ID 署名と公証を行い、未設定時は未署名ビルドで安全に止まる | workflow の条件・secret 名・notarytool 手順監査 |
+| 5-4 Windows 署名手順 | 証明書・timestamp・signtool・CI secret の設定手順が文書化されている | 文書をワークフローと照合 |
+| 5-5 利用文書 | README / OBS 接続手順 / YouTube 利用条件の注意が揃い、GUI と一致する | リンク・手順・契約名・画面ラベルを照合 |
+| 5-6 自動更新 | updater plugin、起動時のみの確認、capability、公開鍵設定、未設定時の安全な動作を実装する | Rust tests / JS tests / clippy / 設定監査 |
+| 5-7 ローカル配布物 | macOS で未署名 debug bundle を生成し、クローンから再現できる | `cargo tauri build --debug`、成果物サイズ・構成確認 |
 
-## M4 受け入れ
+## M5 受け入れ
 
-- SPEC §10 の全操作を JSON 編集なしで完了できる
-- 設定変更が 1 秒以内にプレビューへ反映される
-- 接続状態・件数・遅延・ドロップを文字で確認できる
-- 診断 7 項目を画面で実行し、失敗時の次の行動が分かる
-- `cargo fmt --check` / `clippy -D warnings` / `cargo test` / `node --test overlay/` / debug bundle が緑
+- クリーンチェックアウトから macOS / Windows の CI 定義でビルドできる
+- macOS 署名・公証は資格情報がある場合だけ実行され、実署名なしでも未署名成果物を作れる
+- Windows 署名手順と GitHub Actions secrets の対応が文書化されている
+- 初期利用、OBS 設定、YouTube 利用条件、署名・更新の注意を README から辿れる
+- 更新確認は起動時のみで、`Live` 中の再起動をしない
+- macOS で未署名 debug インストーラを生成できる
+- 実署名、公開、Release、push は資格情報を持つ人間が行う

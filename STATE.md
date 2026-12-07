@@ -1,2 +1,2 @@
-current: M5 / task 5-1
-直近メモ: M4 完了（tag m4）。全 SPEC §10 操作、1 秒以内の見た目反映、状態 7 指標、診断 7 項目を確認。次: 配布向け検証・CI・署名手順・ドキュメント・自動更新。
+current: M5 / task 5-2
+直近メモ: 5-1 完了。fmt / clippy / Rust 82 tests / overlay 36 tests / JS syntax が緑。次: windows-latest / macos-latest の CI ビルド。

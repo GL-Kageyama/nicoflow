@@ -40,3 +40,4 @@
 | 2026-12-08 | 4-3 完了。ブラウザで NG ワード 2 件 + NG ユーザー 2 件を保存し、1 ワード削除後の 3 件表示と保存済み入力値を確認。pipeline の NG / 連投 tests も緑。次: 4-4 ホット適用 |
 | 2026-12-08 | 4-4 完了。ブラウザで opacity 0.4 / stroke 0.08em / Hiragino の CSS 変数が 350ms 後にプレビューへ反映され、単色 #ff6600 の新規コメントが `rgb(255, 102, 0)` で描画されることを確認。次: M4 受け入れ |
 | 2026-12-08 | M4 受け入れ完了。Rust 82 tests / overlay 36 tests / fmt / clippy clean、debug `.app` 54.77 MiB / `.dmg` 12.44 MiB。全 GUI 操作・即時反映・7 状態指標・診断 7 項目を確認。tag m4。次: M5 配布 |
+| 2026-12-08 | 5-1 完了。M4 状態の `cargo fmt --check` / clippy -D warnings / Rust 82 tests / overlay 36 tests / 全 JS syntax が緑。次: Windows / macOS CI |
