@@ -111,6 +111,10 @@ export class LaneAllocator {
     }
   }
 
+  clearBlockedBands() {
+    for (const lane of this.#lanes) lane.blockedUntil = 0;
+  }
+
   shiftAll(deltaMs) {
     if (!Number.isFinite(deltaMs)) return;
     for (const lane of this.#lanes) {

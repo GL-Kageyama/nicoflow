@@ -1,4 +1,5 @@
 import { parse as parseCommand } from "./command.js";
+import { collectDeleteTargets, rememberLimited } from "./deletion.js";
 import { FixedManager } from "./fixed.js";
 import { LaneAllocator } from "./lane.js";
 import { ensureFonts, measureRuns } from "./measure.js";
@@ -89,6 +90,8 @@ const S = {
   pinQueue: [],
   fixedActive: new Map(),
   known: new Set(),
+  deletedIds: new Set(),
+  deletedAuthors: new Set(),
   lanes: new LaneAllocator({
     width: window.innerWidth,
     lineHeight: 45,
@@ -146,6 +149,7 @@ function geometry() {
     laneCount,
     gap: 24,
   });
+  rebuildFixedBands();
 }
 
 function applyConfig(next) {
@@ -221,6 +225,7 @@ function prepareComment(comment) {
 function enqueueComment(raw) {
   const comment = prepareComment(raw);
   if (!comment || S.known.has(comment.id)) return;
+  if (S.deletedIds.has(comment.id) || S.deletedAuthors.has(comment.author?.id)) return;
   if (comment.kind === "membership" && !S.cfg.membership.show) return;
   S.lastReceivedAt = Date.now();
 
@@ -363,7 +368,7 @@ function spawnFixed(comment, pos, now) {
     until,
     authorId: comment.author?.id,
   });
-  S.lanes.blockBand(slot.y, slot.h, until);
+  rebuildFixedBands();
 }
 
 function spawnPins(now) {
@@ -404,15 +409,18 @@ function reapTimed(now) {
       S.known.delete(pin.id);
     }
   }
+  let fixedChanged = false;
   for (const [id, fixed] of S.fixedActive) {
     if (fixed.until <= now) {
       fixed.el.remove();
       S.fixedActive.delete(id);
       S.fixed.remove(id);
       S.known.delete(id);
+      fixedChanged = true;
     }
   }
   S.fixed.reap(now);
+  if (fixedChanged) rebuildFixedBands();
 }
 
 function shiftAll(delta) {
@@ -432,6 +440,8 @@ function clearOverlay() {
   S.pinQueue = [];
   S.fixedActive.clear();
   S.known.clear();
+  S.deletedIds.clear();
+  S.deletedAuthors.clear();
   S.lanes.reset();
   S.fixed.reset();
   S.tokens = 1;
@@ -444,42 +454,61 @@ function fade(element) {
   }, 150);
 }
 
-function deleteById(id) {
-  const active = S.active.get(id);
-  if (active) {
-    S.active.delete(id);
-    S.known.delete(id);
-    fade(active.el);
+function rebuildFixedBands() {
+  S.lanes.clearBlockedBands();
+  for (const fixed of S.fixedActive.values()) {
+    S.lanes.blockBand(fixed.y - S.laneOffset, fixed.h, fixed.until);
   }
-  const pin = S.pins.find((item) => item.id === id);
-  if (pin) {
-    S.pins = S.pins.filter((item) => item.id !== id);
-    S.known.delete(id);
-    fade(pin.el);
+}
+
+function removeDeleteTargets(targets) {
+  const activeIds = new Set(targets.activeIds);
+  for (const id of activeIds) {
+    const active = S.active.get(id);
+    if (active) {
+      S.active.delete(id);
+      fade(active.el);
+    }
   }
-  const fixed = S.fixedActive.get(id);
-  if (fixed) {
+
+  const pinIds = new Set(targets.pinIds);
+  for (const pin of S.pins) {
+    if (pinIds.has(pin.id)) fade(pin.el);
+  }
+  if (pinIds.size > 0) S.pins = S.pins.filter((pin) => !pinIds.has(pin.id));
+
+  const fixedIds = new Set(targets.fixedIds);
+  for (const id of fixedIds) {
+    const fixed = S.fixedActive.get(id);
+    if (fixed) fade(fixed.el);
     S.fixedActive.delete(id);
     S.fixed.remove(id);
-    S.known.delete(id);
-    fade(fixed.el);
   }
-  S.queue = S.queue.filter((item) => item.id !== id);
-  S.pinQueue = S.pinQueue.filter((item) => item.id !== id);
+
+  const queueIds = new Set(targets.queueIds);
+  if (queueIds.size > 0) {
+    S.queue = S.queue.filter((comment) => !queueIds.has(comment.id));
+  }
+  const pinQueueIds = new Set(targets.pinQueueIds);
+  if (pinQueueIds.size > 0) {
+    S.pinQueue = S.pinQueue.filter((comment) => !pinQueueIds.has(comment.id));
+  }
+
+  for (const id of targets.allIds) {
+    S.known.delete(id);
+    rememberLimited(S.deletedIds, id);
+  }
+  if (fixedIds.size > 0) setTimeout(rebuildFixedBands, 160);
+}
+
+function deleteById(id) {
+  removeDeleteTargets(collectDeleteTargets(S, { id }));
 }
 
 function deleteByAuthor(authorId) {
-  for (const [id, comment] of [...S.active]) {
-    if (comment.comment.author?.id === authorId) deleteById(id);
-  }
-  for (const pin of [...S.pins]) {
-    if (pin.authorId === authorId) deleteById(pin.id);
-  }
-  for (const [id, fixed] of [...S.fixedActive]) {
-    if (fixed.authorId === authorId) deleteById(id);
-  }
-  S.queue = S.queue.filter((comment) => comment.author?.id !== authorId);
-  S.pinQueue = S.pinQueue.filter((comment) => comment.author?.id !== authorId);
+  const targets = collectDeleteTargets(S, { authorId });
+  removeDeleteTargets(targets);
+  rememberLimited(S.deletedAuthors, authorId);
 }
 
 function setPaused(on, now = performance.now()) {
@@ -501,6 +530,10 @@ function handleEvent(event) {
   if (!event || typeof event.type !== "string") return;
   if (event.type === "hello") {
     clearOverlay();
+    for (const id of event.tombstones ?? []) rememberLimited(S.deletedIds, id);
+    for (const authorId of event.bannedAuthors ?? []) {
+      rememberLimited(S.deletedAuthors, authorId);
+    }
     applyConfig(event.config ?? S.cfg);
     return;
   }

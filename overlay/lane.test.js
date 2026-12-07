@@ -114,6 +114,20 @@ test("lane allocation: shiftAll moves comments and reservations", () => {
   assert.equal(lanes.tryPlace(6000, 100, 6000), 0);
 });
 
+test("lane allocation: clearBlockedBands releases only fixed reservations", () => {
+  const lanes = new LaneAllocator({
+    width: W,
+    lineHeight: 53,
+    laneCount: 2,
+    gap: GAP,
+  });
+  lanes.tryPlace(0, 100, 6000);
+  lanes.blockBand(0, 53, 10000);
+  assert.equal(lanes.tryPlace(9999, 100, 6000), 1);
+  lanes.clearBlockedBands();
+  assert.equal(lanes.tryPlace(10000, 100, 6000), 0);
+});
+
 test("lane allocation: configure preserves existing lane history", () => {
   const lanes = new LaneAllocator({
     width: W,
