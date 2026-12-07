@@ -1,2 +1,2 @@
-current: M0 / task 0-5
-直近メモ: measure.js の 5 テストを含む 17 テストが通過。DOM 描画へ進む。
+current: M0 / task 0-6
+直近メモ: render.js / style.css / index.html と URL 制限テストが完了。ループ実装へ進む。
