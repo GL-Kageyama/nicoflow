@@ -55,7 +55,10 @@ jobs:
             artifact: nicoflow-updater-windows
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
 
       - name: Validate release inputs
         shell: bash
@@ -253,7 +256,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
 
       - name: Set up Node.js
         uses: actions/setup-node@v4

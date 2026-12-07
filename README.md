@@ -49,13 +49,20 @@ NicoFlow は YouTube、Google、OBS から承認または提携を受けてい�
 
 ## インストール
 
-現在、GitHub Releases で公開済みのインストーラはありません。現時点では
-[ソースからビルド](docs/GETTING_STARTED.md#ソースからビルド) するか、リポジトリの
-GitHub Actions で生成された未署名のビルド成果物を使用してください。
+リポジトリには、すぐに試せる未署名の開発用ビルドを `dist/` に同梱しています。
 
-macOS の DMG と Windows の NSIS インストーラを配布する場合は、原則として
-コード署名と公証が必要です。未署名の成果物では Gatekeeper または SmartScreen の
-警告が表示されることがあります。信頼できない入手元の警告を回避しないでください。
+| OS | ビルド成果物 | 補足 |
+|---|---|---|
+| macOS 12 以降 | [`NicoFlow_0.1.0_aarch64.dmg`](dist/macos/NicoFlow_0.1.0_aarch64.dmg) | Apple Silicon 用。Intel Mac は非対応 |
+| Windows 10 / 11 x64 | [`NicoFlow_0.1.0_x64.exe`](dist/windows/NicoFlow_0.1.0_x64.exe) | インストール不要のポータブル実行ファイル |
+
+macOS では DMG を開き、`NicoFlow.app` を `Applications` へ移動します。Windows では
+EXE を任意のフォルダへ置いて起動します。Windows 10 / 11 では WebView2 Runtime が
+必要です。通常は OS に含まれています。
+
+成果物はコード署名・公証を行っていないため、Gatekeeper または SmartScreen の
+警告が表示されることがあります。内容と配布元を確認できない場合は実行しないで
+ください。ハッシュ値と検証方法は [`dist/README.md`](dist/README.md) に記載しています。
 
 ## 画面と操作
 
@@ -71,6 +78,7 @@ macOS の DMG と Windows の NSIS インストーラを配布する場合は、
 
 | やりたいこと | ドキュメント |
 |---|---|
+| 同梱ビルドの種類とハッシュ値を確認する | [配布ビルド](dist/README.md) |
 | インストールして最初の配信に接続する | [導入ガイド](docs/GETTING_STARTED.md) |
 | 日常の操作と設定項目を確認する | [使い方](docs/USAGE.md) |
 | OBS の自動設定・手動設定を確認する | [OBS の設定](docs/OBS.md) |

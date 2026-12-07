@@ -18,19 +18,39 @@ NicoFlow を入手し、OBS にコメントを表示するまでの手順です�
 
 ## インストール
 
-### 配布パッケージを使う
+### リポジトリ同梱のビルドを使う
 
-現在、GitHub Releases で公開済みのインストーラはありません。リポジトリの
-GitHub Actions からビルド成果物を入手できる場合がありますが、これらは未署名の
-開発用成果物です。
+リポジトリ直下の `dist/` に、バージョン `0.1.0` の開発用ビルドを同梱しています。
+いずれもコード署名・公証を行っていないため、内容と配布元を確認してから使用します。
 
-将来、信頼できる配布パッケージが公開された場合は、次の手順でインストールします。
+| OS | ファイル | 種類 |
+|---|---|---|
+| macOS 12 以降 | `dist/macos/NicoFlow_0.1.0_aarch64.dmg` | Apple Silicon 用 DMG |
+| Windows 10 / 11 x64 | `dist/windows/NicoFlow_0.1.0_x64.exe` | ポータブル EXE |
 
-- **macOS:** DMG を開き、`NicoFlow.app` を `Applications` へドラッグする。
-- **Windows:** NSIS インストーラを実行し、画面の案内に従う。
+#### macOS
 
-配布元が不明なアプリでは、Gatekeeper や SmartScreen の警告を回避しないでください。
-署名と公証の状況は配布元の案内を確認してください。
+1. DMG を開きます。
+2. `NicoFlow.app` を `Applications` フォルダへドラッグします。
+3. `Applications` から NicoFlow を起動します。
+
+同梱 DMG は Apple Silicon 用です。Intel Mac では
+[ソースからビルド](#ソースからビルド)してください。Gatekeeper の警告が表示された
+場合は、配布物の内容とハッシュ値を確認してから macOS の案内に従います。
+確認できないソフトウェアの警告を回避しないでください。
+
+#### Windows
+
+1. `NicoFlow_0.1.0_x64.exe` を任意のフォルダへ置きます。
+2. WebView2 Runtime が入っていることを確認します。通常は Windows 10 / 11 に
+   含まれています。
+3. EXE をダブルクリックして起動します。
+
+この EXE は NSIS インストーラではありません。`Program Files` への登録や
+アンインストール情報の作成は行いません。SmartScreen の警告が表示された場合は、
+配布物の内容とハッシュ値を確認してから Windows の案内に従います。
+
+ハッシュ値と確認コマンドは [`dist/README.md`](../dist/README.md) に記載しています。
 
 ### ソースからビルド
 
