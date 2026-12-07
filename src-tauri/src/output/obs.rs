@@ -314,6 +314,10 @@ impl ObsOutput {
             message,
         })
     }
+
+    pub fn autodetect(cfg: ObsConfig, url: String) -> Self {
+        Self::new(cfg, url, Arc::new(ObwsTransport::auto()))
+    }
 }
 
 #[async_trait]
@@ -352,16 +356,21 @@ impl Output for ObsOutput {
 }
 
 pub struct ObwsTransport {
-    port: u16,
-    password: Option<String>,
+    credentials: Option<ObsCredentials>,
     client: Mutex<Option<Client>>,
 }
 
 impl ObwsTransport {
     pub fn new(port: u16, password: Option<String>) -> Self {
         Self {
-            port,
-            password,
+            credentials: Some(ObsCredentials { port, password }),
+            client: Mutex::new(None),
+        }
+    }
+
+    pub fn auto() -> Self {
+        Self {
+            credentials: None,
             client: Mutex::new(None),
         }
     }
@@ -377,10 +386,14 @@ impl ObsTransport for ObwsTransport {
             }
         }
         *guard = None;
+        let credentials = match self.credentials.clone() {
+            Some(credentials) => credentials,
+            None => detect_credentials()?,
+        };
         let client = Client::connect_with_config(obws::client::ConnectConfig {
             host: OBS_HOST,
-            port: self.port,
-            password: self.password.clone(),
+            port: credentials.port,
+            password: credentials.password,
             event_subscriptions: Some(EventSubscription::NONE),
             broadcast_capacity: 16,
             connect_timeout: CONNECT_TIMEOUT,

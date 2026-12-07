@@ -11,6 +11,7 @@ use tokio::sync::{broadcast, watch};
 use tokio::task::JoinHandle;
 
 use crate::config::{Config, OverlayConfig};
+use crate::output::obs::ObsOutput;
 
 pub type CommentId = String;
 pub type AuthorId = String;
@@ -239,6 +240,7 @@ pub struct AppState {
     pub paused: AtomicBool,
     pub config_path: PathBuf,
     pub startup_warnings: Mutex<Vec<String>>,
+    pub obs: Arc<ObsOutput>,
 }
 
 impl AppState {
@@ -249,6 +251,8 @@ impl AppState {
     pub fn with_config_path(config: Config, port: u16, config_path: PathBuf) -> Arc<Self> {
         let token = config.server.token.clone();
         let last_url = config.source.url.clone();
+        let obs_url = format!("http://127.0.0.1:{port}/overlay?token={token}",);
+        let obs = Arc::new(ObsOutput::autodetect(config.obs.clone(), obs_url));
         let (status, _) = watch::channel(ConnStatus::default());
         let (hub, _) = broadcast::channel(1024);
         Arc::new(Self {
@@ -267,6 +271,7 @@ impl AppState {
             paused: AtomicBool::new(false),
             config_path,
             startup_warnings: Mutex::new(Vec::new()),
+            obs,
         })
     }
 

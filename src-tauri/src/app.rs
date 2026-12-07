@@ -6,6 +6,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{App, AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
+use crate::output::Output;
 use crate::state::{AppState, Event};
 
 const MAIN_WINDOW: &str = "main";
@@ -40,6 +41,7 @@ pub fn run() {
             crate::commands::clear,
             crate::commands::set_paused,
             crate::commands::obs_manual_url,
+            crate::commands::obs_setup,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -60,13 +62,23 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(state.clone());
 
     let auto_connect = state.config().app.auto_connect;
+    let auto_obs_setup = state.config().obs.auto_setup;
     let last_url = state.last_url.lock().clone();
     let auto_state = state.clone();
+    let server_state = state.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(error) = crate::server::serve(state, listener).await {
+        if let Err(error) = crate::server::serve(server_state, listener).await {
             tracing::error!(%error, "local server stopped");
         }
     });
+    if auto_obs_setup {
+        let obs = state.obs.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = obs.ensure().await {
+                tracing::info!(%error, "OBS automatic setup was not available");
+            }
+        });
+    }
     if auto_connect && !last_url.is_empty() {
         tauri::async_runtime::spawn(async move {
             if let Err(error) = crate::source::connect_url(&auto_state, &last_url) {

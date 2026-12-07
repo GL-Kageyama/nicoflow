@@ -234,6 +234,10 @@ main {
   line-height: 1.45;
 }
 
+.obs-section .section-heading p {
+  white-space: pre-line;
+}
+
 .key-hint {
   flex: none;
   padding: 5px 8px;

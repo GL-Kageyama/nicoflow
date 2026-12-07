@@ -1,2 +1,2 @@
-current: M3 / task 3-3
-直近メモ: 3-2 完了。macOS / Windows / Linux の obs-websocket 設定から enabled / port / password を検出し、認証不足・破損を安全に分類。パスワードは log / Debug に出さない。次: GUI 自動設定 IPC と手動フォールバック。
+current: M3 / task 3-4
+直近メモ: 3-3 完了。AppState が ObsOutput を保持し、起動時 autoSetup と `obs_setup` IPC を追加。GUI は設定中 / Ready / Manual を表示し、失敗時も URL コピーと再試行を維持。次: scene item index の向きを確定。

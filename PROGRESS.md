@@ -29,3 +29,4 @@
 | 2026-12-08 | 2-6 完了。WaitingForStart / Live / Reconnecting / Ended、自動接続、入力エラー、80〜120% ジッタ付き 60 秒上限バックオフを実装。ネイティブ overlay の静的資産経路を修正し、実 `.app` でデモコメント表示・WS clients=1・診断 2/7 OK を確認。Rust 64 / overlay 36 / fmt / clippy clean、debug `.app` 50.81 MiB / `.dmg` 11.61 MiB。次: M2 受け入れ |
 | 2026-12-08 | 3-1 完了。`output/` の Output / ObsTransport 抽象、実 obws adapter、インメモリ OBS mock を追加。ソース作成、URL のみ更新、シーン未配置、2 回目 no-op の 6 tests / 0 fail、clippy clean。次: 3-2 websocket 設定検出 |
 | 2026-12-08 | 3-2 完了。obs-websocket config.json の enabled / port / password を検出し、disabled・認証不足・破損を redacted エラーへ分類。doctor も同じ検出経路を使用。credential tests 5 pass、doctor 2 pass、clippy clean。次: 3-3 GUI フォールバック |
+| 2026-12-08 | 3-3 完了。AppState に ObsOutput を統合し、起動時 autoSetup と `obs_setup` IPC、OBS Ready / Manual 表示、失敗理由、再試行、手動 URL コピーを実装。Rust 75 pass、clippy clean、ブラウザ fallback で Manual / 再試行 / toast を確認。次: index 方向確定 |

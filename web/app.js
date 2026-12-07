@@ -178,9 +178,10 @@ function fallbackSnapshot() {
     config: clone(fallback.config),
     status: clone(fallback.status),
     obs: {
-      state: "disconnected",
+      state: "manual",
       sourceName: fallback.config.obs.sourceName,
-      message: "OBS との接続は M3 で有効になります",
+      message:
+        "OBS 自動設定はデスクトップアプリで利用できます。手動設定用 URL をコピーしてください。",
     },
     lastUrl: fallback.lastUrl,
     paused: fallback.paused,
@@ -226,6 +227,10 @@ async function invoke(command, args = {}) {
       return null;
     case "obs_manual_url":
       return fallback.manualUrl;
+    case "obs_setup":
+      throw new Error(
+        "OBS 自動設定はデスクトップアプリで利用できます。手動設定用 URL をコピーしてください。",
+      );
     case "run_diagnostics":
       return fallbackDiagnostics();
     default:
@@ -411,6 +416,29 @@ function renderStats(stats) {
   elements.metricOnScreen.textContent = formatNumber(value.obsClientsOnScreen);
 }
 
+function renderObs(obs) {
+  const state = obs?.state ?? "disconnected";
+  const sourceName = obs?.sourceName ?? config.obs.sourceName;
+  const fallbackMessages = {
+    disconnected: "OBS の自動設定を開始できます。",
+    busy: "OBS のシーンを確認しています。",
+    ready: `ソース: ${sourceName}`,
+    manual:
+      "OBS に自動で追加できませんでした。手動設定用 URL をコピーしてください。",
+  };
+  elements.obsMessage.textContent =
+    obs?.message ||
+    fallbackMessages[state] ||
+    "OBS の接続状態を確認しています。";
+  elements.obsSetupButton.disabled = state === "busy";
+  elements.obsSetupButton.textContent =
+    state === "ready"
+      ? "再設定"
+      : state === "manual"
+        ? "もう一度試す"
+        : "OBS に追加";
+}
+
 function renderSnapshot(snapshot) {
   setControlValues(snapshot.config);
   paused = Boolean(snapshot.paused);
@@ -430,13 +458,7 @@ function renderSnapshot(snapshot) {
     elements.preview.src = snapshot.overlayUrl;
   }
 
-  const obsMessage =
-    snapshot.obs?.message ||
-    (snapshot.obs?.state === "ready"
-      ? `ソース: ${snapshot.obs.sourceName}`
-      : "OBS が見つかりません");
-  elements.obsMessage.textContent = obsMessage;
-  elements.obsSetupButton.disabled = snapshot.obs?.state === "ready";
+  renderObs(snapshot.obs);
 }
 
 function renderPaused() {
@@ -630,6 +652,39 @@ async function startMockDemo() {
   }
 }
 
+async function setupObs() {
+  elements.obsSetupButton.disabled = true;
+  elements.obsSetupButton.textContent = "設定中";
+  elements.obsMessage.textContent =
+    "OBS の設定を確認し、ブラウザソースを追加しています。";
+  try {
+    const result = await invoke("obs_setup");
+    renderObs({
+      state: result.state ?? "ready",
+      sourceName: result.sourceName,
+      message: result.message,
+    });
+    elements.obsMessage.textContent = result.message;
+    showToast(result.message);
+  } catch (error) {
+    let obs;
+    try {
+      const snapshot = await invoke("get_snapshot");
+      obs = snapshot.obs;
+    } catch {
+      obs = null;
+    }
+    renderObs(
+      obs ?? {
+        state: "manual",
+        sourceName: config.obs.sourceName,
+        message: `${errorText(error)}\n手動設定用 URL を利用できます。`,
+      },
+    );
+    showToast(errorText(error), true);
+  }
+}
+
 async function inspectFont() {
   const family = "M PLUS 1p";
   try {
@@ -803,6 +858,7 @@ function bindEvents() {
   elements.saveNgButton.addEventListener("click", saveNgSettings);
   elements.runDiagnosticsButton.addEventListener("click", runDiagnostics);
   elements.copyUrlButton.addEventListener("click", copyManualUrl);
+  elements.obsSetupButton.addEventListener("click", setupObs);
   elements.connectButton.addEventListener("click", connectSource);
   elements.disconnectButton.addEventListener("click", disconnectSource);
   elements.mockDemoButton.addEventListener("click", startMockDemo);

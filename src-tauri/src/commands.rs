@@ -6,6 +6,7 @@ use tauri::State;
 
 use crate::config::{self, Config, FieldError};
 use crate::doctor::{self, Check};
+use crate::output::{obs::ObsState, EnsureResult, Output};
 use crate::source;
 use crate::state::{
     now_ms, AppState, Author, ChatComment, ConnStatus, Event, MessageKind, ObsSnapshot, Run,
@@ -20,15 +21,34 @@ pub struct StatusSnapshot {
     pub paused: bool,
 }
 
-pub fn snapshot(state: &Arc<AppState>) -> Snapshot {
+pub async fn snapshot(state: &Arc<AppState>) -> Snapshot {
     let config = state.config();
+    let obs_state = state.obs.state().await;
+    let (obs_view, obs_message) = match obs_state {
+        ObsState::Disconnected { .. } => (
+            "disconnected",
+            Some("OBS の自動設定を開始できます。".to_string()),
+        ),
+        ObsState::Authenticated => ("busy", Some("OBS のシーンを確認しています。".to_string())),
+        ObsState::Ready { scene, .. } => (
+            "ready",
+            Some(format!("{} のソース: {}", scene, config.obs.source_name)),
+        ),
+        ObsState::Failed { reason } => (
+            "manual",
+            Some(format!(
+                "OBS に自動で追加できませんでした。{}\n手動設定用 URL を利用できます。",
+                reason
+            )),
+        ),
+    };
     Snapshot {
         config: (*config).clone(),
         status: state.current_status(),
         obs: ObsSnapshot {
-            state: "disconnected".into(),
+            state: obs_view.into(),
             source_name: config.obs.source_name.clone(),
-            message: Some("OBS との接続は M3 で有効になります".into()),
+            message: obs_message,
         },
         last_url: state.last_url.lock().clone(),
         paused: state.paused.load(Ordering::Relaxed),
@@ -87,7 +107,7 @@ pub fn test_comment(text: &str) -> Option<ChatComment> {
 
 #[tauri::command]
 pub async fn get_snapshot(state: State<'_, Arc<AppState>>) -> Result<Snapshot, String> {
-    Ok(snapshot(&state))
+    Ok(snapshot(&state).await)
 }
 
 #[tauri::command]
@@ -151,6 +171,15 @@ pub async fn obs_manual_url(state: State<'_, Arc<AppState>>) -> Result<String, S
     Ok(state.overlay_url(false))
 }
 
+#[tauri::command]
+pub async fn obs_setup(state: State<'_, Arc<AppState>>) -> Result<EnsureResult, String> {
+    state
+        .obs
+        .ensure()
+        .await
+        .map_err(|error| format!("{}\n{}", error.user_message(), error.reason()))
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -190,13 +219,14 @@ mod tests {
         assert_eq!(comment.text.chars().count(), 200);
     }
 
-    #[test]
-    fn snapshot_contains_preview_url_and_warning_message() {
+    #[tokio::test]
+    async fn snapshot_contains_preview_url_and_warning_message() {
         let (state, _path) = temp_state();
         state.startup_warnings.lock().push("warning".into());
-        let snapshot = snapshot(&state);
+        let snapshot = snapshot(&state).await;
         assert!(snapshot.overlay_url.contains("preview=1"));
         assert_eq!(snapshot.warnings, ["warning"]);
+        assert_eq!(snapshot.obs.state, "disconnected");
     }
 
     #[test]
