@@ -1,2 +1,2 @@
-current: M2 / completion
-直近メモ: 状態機械、自動接続、再接続バックオフを実装。実バンドルでデモ表示と診断 2/7 OK を確認。Rust 64 / overlay 36 / fmt / clippy / debug bundle が緑。次: 2-6 をコミットして m2 タグ。
+current: M3 / task 3-1
+直近メモ: m2 タグ済み。OBS 自動連携の計画を開始。公開契約を変えずに `output/obs.rs` の冪等な ensure、資格情報検出、手動フォールバック、URL 更新を順に実装する。

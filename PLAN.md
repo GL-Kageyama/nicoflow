@@ -1,18 +1,17 @@
-# M2 Plan
+# M3 Plan
 
 | タスク | 完了条件 | 検証方法 |
 |---|---|---|
-| 2-1 parse.rs + fixtures | HTML / JSON からコメント・削除・継続トークンを安全に抽出 | `cargo test source::parse` |
-| 2-2 innertube.rs | resolve / poll / 再解決 / バックオフを実装 | 単体テスト + 可能なら実配信 1 回 |
-| 2-3 pipeline/ | tombstone・NG・連投・長さ・システム通知を指定順で選別 | Rust 単体テスト |
-| 2-4 mock source | サーバ経由の決定的デモを GUI から開始 | `cargo test` + 実アプリ |
-| 2-5 doctor.rs | 7 項目を判定し、修正操作を返す | 単体テスト + GUI 診断 |
-| 2-6 状態遷移 | Waiting / Live / Reconnecting / Ended がイベントへ反映 | 状態機械テスト |
+| 3-1 obs.rs + mock | `ensure` がソース作成・同一 URL・URL 更新・シーン未配置へ冪等に収束 | インメモリ transport の単体テスト |
+| 3-2 資格情報検出 | OBS websocket 設定から enabled / port / password を安全に読み、失敗を手動へ分類 | パス指定の検出テスト、redaction テスト |
+| 3-3 GUI フォールバック | 「OBS に追加」で実 ensure を実行し、Ready / Manual / 理由を表示。URL をコピー可能 | JS syntax + Tauri IPC 結合 + ブラウザ fallback 表示 |
+| 3-4 index 方向確定 | `GetSceneItemList` の要素数 - 1 を最前面として固定し、実機未確認を明記 | transport 操作ログ + `DECISIONS.md` + `PENDING_HUMAN.md` |
+| 3-5 endpoint 更新 | port / token 変更後、既存 OBS ソース URL を再 ensure で更新 | token 変更テスト + state URL テスト |
 
-## M2 受け入れ
+## M3 受け入れ
 
-- `cargo test` が緑
-- フィクスチャのイベント列が仕様どおり
-- 実配信 URL は `NICOFLOW_TEST_LIVE_URL` がある場合のみ 1 ポーリング
-- ネットワーク断で再接続状態になる
-- 診断が 7 項目を成功 / 失敗で判定する
+- モックで `ensure` の冪等性テストが緑
+- 実 OBS では 1 クリックでブラウザソースが作られ、最前面・0,0・有効になる（環境に OBS が無いため人間確認）
+- 自動設定に失敗した場合は手動 URL コピー UI と修正理由が出る
+- port / token 変更後に OBS ソース URL が更新される
+- `cargo fmt --check` / `clippy -D warnings` / `cargo test` / `node --test overlay/` / debug bundle が緑
