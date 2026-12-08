@@ -13,6 +13,9 @@ Windows / macOS 向けデスクトップアプリです。配信 URL を貼る�
 
 NicoFlow は YouTube、Google、OBS から承認または提携を受けていません。
 
+初めて配信する場合は、[YouTube Studio + OBS + NicoFlow の配信開始ガイド](docs/LIVE_SETUP.md)
+を上から順に進めてください。
+
 ## 特長
 
 - YouTube Live のコメントを、固定コメントやスーパーチャットを含めて描画する
@@ -79,6 +82,7 @@ EXE を任意のフォルダへ置いて起動します。Windows 10 / 11 では
 | やりたいこと | ドキュメント |
 |---|---|
 | 同梱ビルドの種類とハッシュ値を確認する | [配布ビルド](dist/README.md) |
+| YouTube Studio から OBS、NicoFlow まで配信を始める | [配信開始ガイド](docs/LIVE_SETUP.md) |
 | インストールして最初の配信に接続する | [導入ガイド](docs/GETTING_STARTED.md) |
 | 日常の操作と設定項目を確認する | [使い方](docs/USAGE.md) |
 | OBS の自動設定・手動設定を確認する | [OBS の設定](docs/OBS.md) |

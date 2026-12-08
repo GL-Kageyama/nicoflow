@@ -34,6 +34,22 @@ pub fn extract_json_after<'a>(html: &'a str, marker: &str) -> Option<&'a str> {
     Some(&candidate[..=end])
 }
 
+fn extract_json_object_after_call<'a>(html: &'a str, marker: &str) -> Option<&'a str> {
+    let mut cursor = 0;
+    while let Some(relative) = html[cursor..].find(marker) {
+        let argument_start = cursor + relative + marker.len();
+        let suffix = &html[argument_start..];
+        let object_start = suffix.find(|character: char| !character.is_whitespace())?;
+        if suffix[object_start..].starts_with('{') {
+            let candidate = &suffix[object_start..];
+            let end = matched_brace_end(candidate)?;
+            return Some(&candidate[..=end]);
+        }
+        cursor = argument_start;
+    }
+    None
+}
+
 fn matched_brace_end(value: &str) -> Option<usize> {
     let mut depth = 0_u32;
     let mut in_string = false;
@@ -70,8 +86,7 @@ fn matched_brace_end(value: &str) -> Option<usize> {
 }
 
 pub fn innertube_params(html: &str) -> Result<(String, String), ParseError> {
-    let config = extract_json_after(html, "ytcfg.set(")
-        .or_else(|| extract_json_after(html, "ytcfg.set({"))
+    let config = extract_json_object_after_call(html, "ytcfg.set(")
         .ok_or_else(|| ParseError::Marker("ytcfg.set(".into()))?;
     let value = serde_json::from_str::<Value>(config)
         .map_err(|error| ParseError::Json(error.to_string()))?;
@@ -515,6 +530,18 @@ mod tests {
             extract_json_after(html, "prefix"),
             Some(r#"{"a":"}","nested":{"b":1}}"#)
         );
+    }
+
+    #[test]
+    fn skips_non_object_ytcfg_calls_before_configuration() {
+        let html = r#"
+            ytcfg.set('EMERGENCY_BASE_URL', '/error_204');
+            function initialize() { return {not: 'configuration'}; }
+            ytcfg.set({"INNERTUBE_API_KEY":"test-key","INNERTUBE_CLIENT_VERSION":"1.2.3"});
+        "#;
+        let (key, version) = innertube_params(html).expect("params");
+        assert_eq!(key, "test-key");
+        assert_eq!(version, "1.2.3");
     }
 
     #[test]

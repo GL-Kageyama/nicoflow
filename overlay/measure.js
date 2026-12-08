@@ -16,10 +16,14 @@ export async function ensureFonts(style = {}, timeoutMs = 2000) {
     timer = setTimeout(resolve, Math.max(0, timeoutMs));
   });
   try {
-    await Promise.race([document.fonts.ready, timeout]);
-    await document.fonts.load(
-      `${font.weight} ${font.fontSize}px "${font.family}"`,
-    );
+    await Promise.race([
+      document.fonts.ready.then(() =>
+        document.fonts.load(
+          `${font.weight} ${font.fontSize}px "${font.family}"`,
+        ),
+      ),
+      timeout,
+    ]);
   } catch {
     // A missing bundled font falls back to the declared font stack.
   } finally {

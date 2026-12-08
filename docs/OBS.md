@@ -5,7 +5,8 @@ NicoFlow は OBS のブラウザソースへコメントを描画します。デ
 
 初回の導入は [導入ガイド](GETTING_STARTED.md)、日常の操作は
 [使い方](USAGE.md)、一般的な問題は [トラブルシューティング](TROUBLESHOOTING.md)
-も参照してください。
+も参照してください。YouTube Studio から配信を始める全体の順番は
+[配信開始ガイド](LIVE_SETUP.md) にまとめています。
 
 ## 必要環境
 

@@ -30,7 +30,11 @@ const OVERLAY_FIXED: &str = include_str!("../../../overlay/fixed.js");
 const OVERLAY_MEASURE: &str = include_str!("../../../overlay/measure.js");
 const OVERLAY_RENDER: &str = include_str!("../../../overlay/render.js");
 const OVERLAY_COMMAND: &str = include_str!("../../../overlay/command.js");
+const OVERLAY_CONGESTION: &str = include_str!("../../../overlay/congestion.js");
 const OVERLAY_MOCK: &str = include_str!("../../../overlay/mock.js");
+const OVERLAY_DELETION: &str = include_str!("../../../overlay/deletion.js");
+const OVERLAY_SPEED: &str = include_str!("../../../overlay/speed.js");
+const OVERLAY_SUPERCHAT: &str = include_str!("../../../overlay/superchat.js");
 const OVERLAY_STYLE: &str = include_str!("../../../overlay/style.css");
 const OVERLAY_INDEX: &str = include_str!("../../../overlay/index.html");
 
@@ -125,7 +129,11 @@ fn overlay_asset_response(file: &str) -> Response {
         "measure.js" => (OVERLAY_MEASURE, "text/javascript; charset=utf-8"),
         "render.js" => (OVERLAY_RENDER, "text/javascript; charset=utf-8"),
         "command.js" => (OVERLAY_COMMAND, "text/javascript; charset=utf-8"),
+        "congestion.js" => (OVERLAY_CONGESTION, "text/javascript; charset=utf-8"),
         "mock.js" => (OVERLAY_MOCK, "text/javascript; charset=utf-8"),
+        "deletion.js" => (OVERLAY_DELETION, "text/javascript; charset=utf-8"),
+        "speed.js" => (OVERLAY_SPEED, "text/javascript; charset=utf-8"),
+        "superchat.js" => (OVERLAY_SUPERCHAT, "text/javascript; charset=utf-8"),
         "style.css" => (OVERLAY_STYLE, "text/css; charset=utf-8"),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
@@ -391,7 +399,20 @@ mod tests {
             .to_str()
             .expect("header")
             .contains("no-store"));
-        for asset in ["main.js", "style.css"] {
+        for asset in [
+            "main.js",
+            "command.js",
+            "congestion.js",
+            "deletion.js",
+            "fixed.js",
+            "lane.js",
+            "measure.js",
+            "mock.js",
+            "render.js",
+            "speed.js",
+            "superchat.js",
+            "style.css",
+        ] {
             let root = reqwest::get(format!("{base}/{asset}"))
                 .await
                 .expect("root overlay asset");

@@ -1,9 +1,11 @@
 import { parse as parseCommand } from "./command.js";
+import { congestionDurationMs } from "./congestion.js";
 import { collectDeleteTargets, rememberLimited } from "./deletion.js";
 import { FixedManager } from "./fixed.js";
 import { LaneAllocator } from "./lane.js";
 import { ensureFonts, measureRuns } from "./measure.js";
 import { buildDemoScript, MockSource } from "./mock.js";
+import { scrollDurationMs } from "./speed.js";
 import { pinDurationMs, scrollDecorationWidth } from "./superchat.js";
 import {
   applyStyleVars,
@@ -206,6 +208,21 @@ function durationFor(comment) {
   return comment.command?.durationMs || S.cfg.overlay.durationMs;
 }
 
+function scrollDurationFor(comment, width) {
+  const duration = scrollDurationMs({
+    viewportWidth: S.W,
+    contentWidth: width,
+    baseDurationMs: S.cfg.overlay.durationMs,
+    overrideDurationMs: comment.command?.durationMs,
+  });
+  return congestionDurationMs({
+    durationMs: duration,
+    queueDepth: S.queue.length,
+    backlogMax: S.cfg.overlay.backlogMax,
+    overrideDurationMs: comment.command?.durationMs,
+  });
+}
+
 function prepareComment(comment) {
   if (!comment || comment.id == null || !Array.isArray(comment.runs)) return null;
   const parsed = parseCommand(comment.text ?? "", S.cfg.commands);
@@ -277,7 +294,7 @@ function drainQueue(now) {
     }
 
     const layout = layoutFor(comment);
-    const duration = durationFor(comment);
+    const duration = scrollDurationFor(comment, layout.width);
     const lane = S.lanes.tryPlace(
       now,
       layout.width,

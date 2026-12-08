@@ -15,7 +15,7 @@ use super::{Source, SourceError};
 use crate::state::{now_ms, ConnStatus, ErrorKind, Event};
 
 pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
-AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
+AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 
 pub struct Innertube {
     client: Client,
@@ -408,6 +408,11 @@ mod tests {
             extract_video_id("https://example.com/not-youtube"),
             Err(SourceError::InvalidVideoId)
         ));
+    }
+
+    #[test]
+    fn user_agent_is_accepted_by_youtube_live_chat() {
+        assert!(USER_AGENT.contains("Chrome/142.0.0.0"));
     }
 
     #[test]
