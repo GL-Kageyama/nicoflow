@@ -86,16 +86,26 @@ fn matched_brace_end(value: &str) -> Option<usize> {
 }
 
 pub fn innertube_params(html: &str) -> Result<(String, String), ParseError> {
-    let config = extract_json_object_after_call(html, "ytcfg.set(")
-        .ok_or_else(|| ParseError::Marker("ytcfg.set(".into()))?;
-    let value = serde_json::from_str::<Value>(config)
-        .map_err(|error| ParseError::Json(error.to_string()))?;
+    let value = innertube_config(html)?;
     let api_key = find_string_by_key(&value, "INNERTUBE_API_KEY")
         .ok_or(ParseError::Missing("INNERTUBE_API_KEY"))?;
     let client_version = find_string_by_key(&value, "INNERTUBE_CLIENT_VERSION")
         .or_else(|| find_string_by_key(&value, "INNERTUBE_CONTEXT_CLIENT_VERSION"))
         .ok_or(ParseError::Missing("INNERTUBE_CLIENT_VERSION"))?;
     Ok((api_key.to_owned(), client_version.to_owned()))
+}
+
+pub fn innertube_context(html: &str) -> Result<Value, ParseError> {
+    let value = innertube_config(html)?;
+    find_value_by_key(&value, "INNERTUBE_CONTEXT")
+        .cloned()
+        .ok_or(ParseError::Missing("INNERTUBE_CONTEXT"))
+}
+
+fn innertube_config(html: &str) -> Result<Value, ParseError> {
+    let config = extract_json_object_after_call(html, "ytcfg.set(")
+        .ok_or_else(|| ParseError::Marker("ytcfg.set(".into()))?;
+    serde_json::from_str::<Value>(config).map_err(|error| ParseError::Json(error.to_string()))
 }
 
 pub fn live_continuation(initial: &Value) -> Option<String> {
@@ -550,6 +560,8 @@ mod tests {
         let (key, version) = innertube_params(html).expect("params");
         assert_eq!(key, "test-api-key");
         assert_eq!(version, "2.20261208.00.00");
+        let context = innertube_context(html).expect("context");
+        assert_eq!(context["client"]["visitorData"], "test-visitor");
         let initial = extract_json_after(html, "ytInitialData").expect("initial");
         let value = serde_json::from_str::<Value>(initial).expect("json");
         assert_eq!(live_continuation(&value).as_deref(), Some("basic-token"));

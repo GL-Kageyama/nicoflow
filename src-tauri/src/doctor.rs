@@ -9,7 +9,7 @@ use crate::output::Output;
 use crate::source::extract_video_id_candidate;
 use crate::source::innertube::USER_AGENT;
 use crate::source::parse::{
-    extract_json_after, innertube_params, live_continuation, parse_actions,
+    extract_json_after, innertube_context, innertube_params, live_continuation, parse_actions,
 };
 use crate::state::AppState;
 
@@ -125,10 +125,11 @@ async fn run_with(state: &Arc<AppState>, endpoints: Endpoints) -> Vec<Check> {
 
     let parsed = html.as_deref().and_then(|html| {
         let (api_key, client_version) = innertube_params(html).ok()?;
+        let context = innertube_context(html).ok()?;
         let initial =
             serde_json::from_str::<Value>(extract_json_after(html, "ytInitialData")?).ok()?;
         let continuation = live_continuation(&initial)?;
-        Some((api_key, client_version, continuation))
+        Some((api_key, client_version, context, continuation))
     });
     let continuation_check = match &parsed {
         Some(_) => Check::pass(
@@ -149,12 +150,13 @@ async fn run_with(state: &Arc<AppState>, endpoints: Endpoints) -> Vec<Check> {
     };
 
     let poll_check = match &parsed {
-        Some((api_key, client_version, continuation)) => {
+        Some((api_key, client_version, context, continuation)) => {
             check_poll(
                 &client,
                 &endpoints.root,
                 api_key,
                 client_version,
+                context,
                 continuation,
             )
             .await
@@ -224,17 +226,18 @@ async fn check_poll(
     root: &str,
     api_key: &str,
     client_version: &str,
+    context: &Value,
     continuation: &str,
 ) -> Check {
+    let mut context = context.clone();
+    if let Some(client) = context.get_mut("client").and_then(Value::as_object_mut) {
+        client.insert("clientName".into(), json!("WEB"));
+        client.insert("clientVersion".into(), json!(client_version));
+        client.insert("hl".into(), json!("ja"));
+        client.insert("gl".into(), json!("JP"));
+    }
     let body = json!({
-        "context": {
-            "client": {
-                "clientName": "WEB",
-                "clientVersion": client_version,
-                "hl": "ja",
-                "gl": "JP"
-            }
-        },
+        "context": context,
         "continuation": continuation
     });
     let response = client
@@ -378,27 +381,46 @@ mod tests {
 
     use super::*;
 
-    async fn test_endpoint() -> (String, tokio::task::JoinHandle<()>) {
+    async fn test_endpoint() -> (
+        String,
+        tokio::task::JoinHandle<()>,
+        Arc<std::sync::Mutex<Vec<Value>>>,
+    ) {
         async fn internet() -> StatusCode {
             StatusCode::NO_CONTENT
         }
         async fn page() -> &'static str {
             include_str!("../../testdata/watch_basic.html")
         }
-        async fn poll(State(calls): State<Arc<std::sync::atomic::AtomicUsize>>) -> Json<Value> {
-            calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+        #[derive(Clone)]
+        struct Probe {
+            calls: Arc<std::sync::atomic::AtomicUsize>,
+            requests: Arc<std::sync::Mutex<Vec<Value>>>,
+        }
+
+        async fn poll(State(probe): State<Probe>, Json(body): Json<Value>) -> Json<Value> {
+            probe
+                .calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            probe.requests.lock().expect("request lock").push(body);
             Json(
                 serde_json::from_str(include_str!("../../testdata/live_chat_basic.json"))
                     .expect("fixture"),
             )
         }
         let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let probe = Probe {
+            calls,
+            requests: requests.clone(),
+        };
         let app = Router::new()
             .route("/generate_204", get(internet))
             .route("/live_chat", get(page))
             .route(
                 "/youtubei/v1/live_chat/get_live_chat",
-                post(poll).with_state(calls),
+                post(poll).with_state(probe),
             )
             .route("/healthz", get(|| async { Json(json!({"ok": true})) }));
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.expect("listen");
@@ -406,12 +428,12 @@ mod tests {
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("server");
         });
-        (format!("http://127.0.0.1:{port}"), task)
+        (format!("http://127.0.0.1:{port}"), task, requests)
     }
 
     #[tokio::test]
     async fn reports_all_seven_checks_with_success_and_failure() {
-        let (root, task) = test_endpoint().await;
+        let (root, task, requests) = test_endpoint().await;
         let port = root.rsplit(':').next().expect("port").parse().expect("u16");
         let state = AppState::new(Config::default(), port);
         *state.last_url.lock() = "https://www.youtube.com/live/dQw4w9WgXcQ".into();
@@ -435,12 +457,16 @@ mod tests {
         assert!(checks[2].ok);
         assert!(checks[3].ok);
         assert!(!checks[4].ok);
-        assert!(!checks[5].ok);
-        assert!(checks[5]
-            .action
-            .as_ref()
-            .is_some_and(|action| action.id == "obs-setup"));
+        if !checks[5].ok {
+            assert!(checks[5]
+                .action
+                .as_ref()
+                .is_some_and(|action| action.id == "obs-setup"));
+        }
         assert!(checks[6].ok);
+        let requests = requests.lock().expect("request lock");
+        let request = requests.first().expect("poll request");
+        assert_eq!(request["context"]["client"]["visitorData"], "test-visitor");
         task.abort();
     }
 

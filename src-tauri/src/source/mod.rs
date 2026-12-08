@@ -129,6 +129,7 @@ pub fn connect_url(state: &Arc<AppState>, url: &str) -> Result<(), SourceError> 
             return Err(error);
         }
     };
+    let _config_guard = state.config_write_lock.lock();
     let mut config = (*state.config()).clone();
     config.source.kind = config::SourceKind::Innertube;
     config.source.url = url.to_owned();
@@ -164,6 +165,7 @@ pub fn connect_replay(state: &Arc<AppState>, path: PathBuf) -> Result<(), Source
         .ok_or_else(|| SourceError::Replay("replay path is not valid UTF-8".into()))?
         .to_owned();
     let display_url = replay_url(Path::new(&path_text));
+    let _config_guard = state.config_write_lock.lock();
     let mut config = (*state.config()).clone();
     config.source.kind = config::SourceKind::Replay;
     config.source.url = display_url.clone();

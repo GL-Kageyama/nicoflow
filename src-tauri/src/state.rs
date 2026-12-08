@@ -12,7 +12,7 @@ use tokio::task::JoinHandle;
 
 use crate::config::{Config, OverlayConfig};
 use crate::output::obs::ObsOutput;
-use crate::output::{Output, OutputError};
+use crate::studio::StudioController;
 
 pub type CommentId = String;
 pub type AuthorId = String;
@@ -234,7 +234,7 @@ impl LruSet {
 }
 
 pub struct AppState {
-    pub config: ArcSwap<Config>,
+    pub config: Arc<ArcSwap<Config>>,
     pub status: watch::Sender<ConnStatus>,
     pub hub: broadcast::Sender<Event>,
     pub tombs: Mutex<LruSet>,
@@ -249,7 +249,9 @@ pub struct AppState {
     pub paused: AtomicBool,
     pub config_path: PathBuf,
     pub startup_warnings: Mutex<Vec<String>>,
+    pub config_write_lock: Arc<Mutex<()>>,
     pub obs: Arc<ObsOutput>,
+    pub studio: Arc<StudioController>,
 }
 
 impl AppState {
@@ -258,14 +260,21 @@ impl AppState {
     }
 
     pub fn with_config_path(config: Config, port: u16, config_path: PathBuf) -> Arc<Self> {
-        let token = config.server.token.clone();
+        let token = uuid::Uuid::new_v4().simple().to_string();
         let last_url = config.source.url.clone();
         let obs_url = format!("http://127.0.0.1:{port}/overlay?token={token}",);
         let obs = Arc::new(ObsOutput::autodetect(config.obs.clone(), obs_url));
+        let config_store = Arc::new(ArcSwap::from_pointee(config));
+        let config_write_lock = Arc::new(Mutex::new(()));
+        let studio = StudioController::with_config_store_and_lock(
+            config_store.clone(),
+            config_path.clone(),
+            config_write_lock.clone(),
+        );
         let (status, _) = watch::channel(ConnStatus::default());
         let (hub, _) = broadcast::channel(1024);
         Arc::new(Self {
-            config: ArcSwap::from_pointee(config),
+            config: config_store,
             status,
             hub,
             tombs: Mutex::new(LruSet::new(4096)),
@@ -280,7 +289,9 @@ impl AppState {
             paused: AtomicBool::new(false),
             config_path,
             startup_warnings: Mutex::new(Vec::new()),
+            config_write_lock,
             obs,
+            studio,
         })
     }
 
@@ -289,10 +300,8 @@ impl AppState {
     }
 
     pub fn set_config(&self, config: Config) {
-        if self.token.load().as_str() != config.server.token {
-            self.token.store(Arc::new(config.server.token.clone()));
-        }
         self.config.store(Arc::new(config));
+        self.studio.refresh_config();
     }
 
     pub fn port(&self) -> u16 {
@@ -301,16 +310,6 @@ impl AppState {
 
     pub fn token(&self) -> String {
         self.token.load().as_str().to_owned()
-    }
-
-    pub fn set_endpoint(&self, port: u16, token: String) {
-        self.port.store(port, Ordering::Relaxed);
-        self.token.store(Arc::new(token));
-    }
-
-    pub async fn refresh_obs_endpoint(&self) -> Result<(), OutputError> {
-        self.obs.set_url(self.overlay_url(false)).await;
-        self.obs.refresh().await
     }
 
     pub fn current_status(&self) -> ConnStatus {
@@ -360,14 +359,16 @@ impl AppState {
         self.config().overlay.clone()
     }
 
-    pub fn overlay_url(&self, preview: bool) -> String {
-        let suffix = if preview { "&preview=1" } else { "" };
+    pub fn overlay_url(&self) -> String {
         format!(
-            "http://127.0.0.1:{}/overlay?token={}{}",
+            "http://127.0.0.1:{}/overlay?token={}",
             self.port(),
-            self.token(),
-            suffix
+            self.token()
         )
+    }
+
+    pub fn preview_url(&self) -> String {
+        format!("http://127.0.0.1:{}/preview", self.port())
     }
 }
 
@@ -386,7 +387,7 @@ pub struct Snapshot {
     pub obs: ObsSnapshot,
     pub last_url: String,
     pub paused: bool,
-    pub overlay_url: String,
+    pub preview_url: String,
     pub warnings: Vec<String>,
 }
 
@@ -430,13 +431,12 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_token_changes_the_manual_overlay_url() {
+    fn overlay_token_is_ephemeral_and_preview_url_never_contains_it() {
         let state = AppState::new(Config::default(), 8787);
-        state.set_endpoint(8788, "new-token".into());
-        assert_eq!(
-            state.overlay_url(false),
-            "http://127.0.0.1:8788/overlay?token=new-token"
-        );
+        assert_eq!(state.token().len(), 32);
+        assert!(state.overlay_url().contains(&state.token()));
+        assert_eq!(state.preview_url(), "http://127.0.0.1:8787/preview");
+        assert!(!state.preview_url().contains("token"));
     }
 
     #[test]

@@ -1,5 +1,15 @@
+import {
+  EMPTY_STUDIO_STATE,
+  canApplyImage,
+  createStudioState,
+  isSupportedStudioImageFile,
+  reduceStudioEvent,
+  studioHistoryRenderKey,
+  studioImagePresentation,
+} from "./studio_state.js";
+
 const DEFAULT_CONFIG = {
-  version: 1,
+  version: 2,
   source: {
     kind: "innertube",
     url: "",
@@ -57,8 +67,17 @@ const DEFAULT_CONFIG = {
     sameUserCooldownMs: 0,
     dropSystemMessages: true,
   },
-  server: { port: 8787, token: "preview" },
+  server: { port: 8787 },
   obs: { autoSetup: true, sourceName: "NicoFlow" },
+  studio: {
+    enabled: false,
+    launchObs: true,
+    hideObsWhenReady: true,
+    sceneCollection: null,
+    sceneName: null,
+    retainImageVersions: 5,
+    imageSlots: [],
+  },
   app: { launchAtLogin: false, autoConnect: true, logComments: false },
 };
 
@@ -83,8 +102,8 @@ const fallback = {
   stats: clone(DEFAULT_STATS),
   lastUrl: "",
   warnings: [],
-  overlayUrl: "../overlay/index.html?preview=1&demo=1",
-  manualUrl: "../overlay/index.html",
+  previewUrl: "../overlay/index.html?preview=1&demo=1",
+  studio: structuredClone(EMPTY_STUDIO_STATE),
 };
 
 const elements = {
@@ -135,7 +154,6 @@ const elements = {
   openLogsButton: document.querySelector("#open-logs-button"),
   obsMessage: document.querySelector("#obs-message"),
   obsSetupButton: document.querySelector("#obs-setup-button"),
-  manualUrl: document.querySelector("#manual-overlay-url"),
   copyUrlButton: document.querySelector("#copy-url-button"),
   updateDialog: document.querySelector("#update-dialog"),
   updateCurrentVersion: document.querySelector("#update-current-version"),
@@ -152,6 +170,40 @@ const elements = {
   metricOnScreen: document.querySelector("#metric-on-screen"),
   metricQueue: document.querySelector("#metric-queue"),
   metricLatency: document.querySelector("#metric-latency"),
+  studioEnabled: document.querySelector("#studio-enabled"),
+  studioSummary: document.querySelector("#studio-summary"),
+  studioDisabledNote: document.querySelector("#studio-disabled-note"),
+  studioBody: document.querySelector("#studio-body"),
+  studioObsState: document.querySelector("#studio-obs-state"),
+  studioObsDetail: document.querySelector("#studio-obs-detail"),
+  studioStreamState: document.querySelector("#studio-stream-state"),
+  studioStreamDetail: document.querySelector("#studio-stream-detail"),
+  studioImageState: document.querySelector("#studio-image-state"),
+  studioImageDetail: document.querySelector("#studio-image-detail"),
+  studioPrepareButton: document.querySelector("#studio-prepare-button"),
+  studioStartButton: document.querySelector("#studio-start-button"),
+  studioStopButton: document.querySelector("#studio-stop-button"),
+  studioShowButton: document.querySelector("#studio-show-button"),
+  studioWarning: document.querySelector("#studio-warning"),
+  studioSlotSelect: document.querySelector("#studio-slot-select"),
+  studioAddSlotButton: document.querySelector("#studio-add-slot-button"),
+  studioDropzone: document.querySelector("#studio-dropzone"),
+  studioImagePreview: document.querySelector("#studio-image-preview"),
+  studioImagePlaceholder: document.querySelector("#studio-image-placeholder"),
+  studioFileInput: document.querySelector("#studio-file-input"),
+  studioImageName: document.querySelector("#studio-image-name"),
+  studioImageDimensions: document.querySelector("#studio-image-dimensions"),
+  studioFit: document.querySelector("#studio-fit"),
+  studioHistoryList: document.querySelector("#studio-history-list"),
+  studioSlotDialog: document.querySelector("#studio-slot-dialog"),
+  studioSlotForm: document.querySelector("#studio-slot-form"),
+  studioSlotMode: document.querySelector("#studio-slot-mode"),
+  studioSlotLabel: document.querySelector("#studio-slot-label"),
+  studioBindFields: document.querySelector("#studio-bind-fields"),
+  studioSlotSource: document.querySelector("#studio-slot-source"),
+  studioSlotScene: document.querySelector("#studio-slot-scene"),
+  studioSlotConfirm: document.querySelector("#studio-slot-confirm"),
+  studioSlotCancel: document.querySelector("#studio-slot-cancel"),
 };
 
 let config = clone(DEFAULT_CONFIG);
@@ -161,7 +213,11 @@ let patchTimer = 0;
 let patchRevision = 0;
 let toastTimer = 0;
 let statusTimer = 0;
-let manualUrl = fallback.manualUrl;
+let studio = structuredClone(EMPTY_STUDIO_STATE);
+let studioImageCache = new Map();
+let lastStudioHistoryRenderKey = "";
+let studioTimer = 0;
+let studioActionBusy = false;
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -191,12 +247,13 @@ function fallbackSnapshot() {
       state: "manual",
       sourceName: fallback.config.obs.sourceName,
       message:
-        "OBS 自動設定はデスクトップアプリで利用できます。手動設定用 URL をコピーしてください。",
+        "OBS 自動設定はデスクトップアプリで利用できます。OBS 用 URL をコピーしてください。",
     },
     lastUrl: fallback.lastUrl,
     paused: fallback.paused,
-    overlayUrl: fallback.overlayUrl,
+    previewUrl: fallback.previewUrl,
     warnings: clone(fallback.warnings),
+    studio: clone(fallback.studio),
   };
 }
 
@@ -236,13 +293,37 @@ async function invoke(command, args = {}) {
       fallback.paused = Boolean(args.paused);
       return null;
     case "obs_manual_url":
-      return fallback.manualUrl;
+      return "../overlay/index.html";
     case "get_update_notice":
       return null;
     case "obs_setup":
       throw new Error(
-        "OBS 自動設定はデスクトップアプリで利用できます。手動設定用 URL をコピーしてください。",
+        "OBS 自動設定はデスクトップアプリで利用できます。OBS 用 URL をコピーしてください。",
       );
+    case "studio_get_snapshot":
+      return clone(studio);
+    case "studio_prepare":
+      return fallbackStudioPrepare();
+    case "studio_show_obs":
+      return null;
+    case "studio_start_stream":
+      return fallbackStudioStream("live");
+    case "studio_stop_stream":
+      return fallbackStudioStream("idle");
+    case "studio_create_managed_slot":
+      return fallbackStudioCreateSlot(args.label, args.fit);
+    case "studio_bind_image_source":
+      return fallbackStudioBindSlot(args);
+    case "studio_import_image":
+      return fallbackStudioImport(args);
+    case "studio_apply_image":
+      return fallbackStudioApply(args);
+    case "studio_restore_image":
+      return fallbackStudioApply(args);
+    case "studio_set_image_fit":
+      return fallbackStudioSetFit(args.slotId, args.fit);
+    case "studio_image_data_url":
+      return fallbackStudioImageUrl(args.assetId);
     case "run_diagnostics":
       return fallbackDiagnostics();
     case "open_logs":
@@ -307,6 +388,181 @@ function fallbackDiagnostics() {
   ];
 }
 
+const fallbackStudioAssets = new Map();
+
+function bumpStudio(update) {
+  const next = clone(studio);
+  update(next);
+  next.revision = (Number(next.revision) || 0) + 1;
+  studio = createStudioState(next);
+  return clone(studio);
+}
+
+function fallbackStudioPrepare() {
+  return bumpStudio((next) => {
+    next.enabled = true;
+    next.obs = {
+      phase: "ready",
+      message: null,
+      scene: "NicoFlow",
+      ownedPid: 4242,
+    };
+    next.stream = {
+      phase: "idle",
+      elapsedMs: 0,
+      kbps: null,
+      droppedFrames: 0,
+      message: null,
+    };
+  });
+}
+
+function fallbackStudioCreateSlot(label, fit = "contain") {
+  const slotId = `slot-${Date.now()}`;
+  return bumpStudio((next) => {
+    const slot = {
+      id: slotId,
+      label,
+      sourceName: `NicoFlow Image - ${label}`,
+      sceneName: next.obs.scene ?? "NicoFlow",
+      fit,
+      currentAssetId: null,
+      current: null,
+      history: [],
+      available: true,
+      message: null,
+    };
+    next.image.slots.push(slot);
+    next.image.activeSlotId = slotId;
+  });
+}
+
+function fallbackStudioBindSlot(args) {
+  return bumpStudio((next) => {
+    let slot = next.image.slots.find((item) => item.id === args.slotId);
+    if (!slot) {
+      slot = {
+        id: args.slotId,
+        label: args.sourceName,
+        sourceName: args.sourceName,
+        sceneName: args.sceneName ?? next.obs.scene ?? "NicoFlow",
+        fit: "contain",
+        currentAssetId: null,
+        current: null,
+        history: [],
+        available: true,
+        message: null,
+      };
+      next.image.slots.push(slot);
+    }
+    slot.sourceName = args.sourceName;
+    slot.sceneName = args.sceneName ?? slot.sceneName;
+    slot.available = true;
+    next.image.activeSlotId = slot.id;
+  });
+}
+
+async function fallbackStudioImport(args) {
+  const bytes = Uint8Array.from(args.bytes ?? []);
+  const blob = new Blob([bytes], { type: imageMediaType(args.originalName) });
+  const url = URL.createObjectURL(blob);
+  const dimensions = await imageDimensions(url);
+  const id = `asset-${Date.now()}`;
+  const slot = studio.image.slots.find((item) => item.id === args.slotId);
+  const asset = {
+    id,
+    slotId: args.slotId,
+    sha256: "demo",
+    path: "",
+    mediaType: blob.type,
+    width: dimensions.width,
+    height: dimensions.height,
+    byteSize: bytes.length,
+    originalName: args.originalName,
+    importedAt: new Date().toISOString(),
+    thumbnailPath: null,
+    _previewUrl: url,
+  };
+  fallbackStudioAssets.set(id, asset);
+  const entry = {
+    assetId: id,
+    sha256: "demo",
+    relativePath: "",
+    width: asset.width,
+    height: asset.height,
+    byteSize: asset.byteSize,
+    originalName: args.originalName,
+    importedAt: asset.importedAt,
+    appliedAt: null,
+    thumbnailPath: null,
+  };
+  bumpStudio((next) => {
+    const target = next.image.slots.find((item) => item.id === slot?.id);
+    if (target) target.history.unshift(entry);
+    next.image.apply = { kind: "idle" };
+  });
+  return { asset: clone(asset), reused: false, warning: null };
+}
+
+function fallbackStudioApply(args) {
+  const asset = fallbackStudioAssets.get(args.assetId);
+  return bumpStudio((next) => {
+    const slot = next.image.slots.find((item) => item.id === args.slotId);
+    if (!slot || !asset) throw new Error("画像スロットが見つかりません");
+    slot.currentAssetId = asset.id;
+    slot.current = clone(asset);
+    slot.available = true;
+    const entry = slot.history.find((item) => item.assetId === asset.id);
+    if (entry) entry.appliedAt = new Date().toISOString();
+    next.image.apply = {
+      kind: "applied",
+      slotId: args.slotId,
+      assetId: args.assetId,
+      operationId: `demo-${Date.now()}`,
+    };
+  });
+  return Promise.resolve({
+    operationId: `demo-${Date.now()}`,
+    slotId: args.slotId,
+    assetId: args.assetId,
+    alreadyApplied: false,
+    message: "画像を適用しました。",
+  });
+}
+
+function fallbackStudioSetFit(slotId, fit) {
+  return bumpStudio((next) => {
+    const slot = next.image.slots.find((item) => item.id === slotId);
+    if (slot) slot.fit = fit;
+  });
+}
+
+function fallbackStudioStream(phase) {
+  return bumpStudio((next) => {
+    next.stream.phase = phase;
+    next.stream.elapsedMs = phase === "live" ? 1000 : 0;
+    next.stream.kbps = phase === "live" ? 6000 : null;
+  });
+}
+
+function fallbackStudioImageUrl(assetId) {
+  return fallbackStudioAssets.get(assetId)?._previewUrl ?? "";
+}
+
+function imageMediaType(name) {
+  return /\.jpe?g$/i.test(name) ? "image/jpeg" : "image/png";
+}
+
+function imageDimensions(url) {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () =>
+      resolve({ width: image.naturalWidth || 1920, height: image.naturalHeight || 1080 });
+    image.onerror = () => resolve({ width: 1920, height: 1080 });
+    image.src = url;
+  });
+}
+
 function showToast(message, isError = false) {
   window.clearTimeout(toastTimer);
   elements.toast.textContent = message;
@@ -356,6 +612,7 @@ function errorText(error) {
       .map((item) => `${item.path ?? "設定"}: ${item.message ?? item}`)
       .join("\n");
   }
+  if (error?.safeMessage) return error.safeMessage;
   if (error?.message) return error.message;
   if (error?.error) return error.error;
   try {
@@ -481,8 +738,7 @@ function renderObs(obs) {
     disconnected: "OBS の自動設定を開始できます。",
     busy: "OBS のシーンを確認しています。",
     ready: `ソース: ${sourceName}`,
-    manual:
-      "OBS に自動で追加できませんでした。手動設定用 URL をコピーしてください。",
+    manual: "OBS に自動で追加できませんでした。OBS 用 URL をコピーしてください。",
   };
   elements.obsMessage.textContent =
     obs?.message ||
@@ -495,6 +751,276 @@ function renderObs(obs) {
       : state === "manual"
         ? "もう一度試す"
         : "OBS に追加";
+}
+
+function setStudioSnapshot(snapshot) {
+  studio = reduceStudioEvent(studio, snapshot);
+  if (studio.config) {
+    config.studio = clone(studio.config);
+  }
+  renderStudio();
+}
+
+function renderStudio() {
+  const enabled = Boolean(studio.enabled);
+  elements.studioEnabled.checked = enabled;
+  elements.studioDisabledNote.hidden = enabled;
+  elements.studioBody.hidden = !enabled;
+  elements.studioSummary.textContent = enabled
+    ? studioSummaryText()
+    : "OBS Hidden Studio は無効です。";
+
+  const obsPhase = studio.obs?.phase ?? "stopped";
+  elements.studioObsState.textContent = obsPhaseLabel(obsPhase);
+  elements.studioObsDetail.textContent = studio.obs?.scene
+    ? `シーン: ${studio.obs.scene}`
+    : studio.obs?.ownedPid
+      ? `所有 PID: ${studio.obs.ownedPid}`
+      : "シーン: -";
+  elements.studioObsState.parentElement.dataset.state =
+    obsPhase === "ready"
+      ? "ready"
+      : obsPhase === "needs_attention" || obsPhase === "incompatible"
+        ? "error"
+        : obsPhase === "launching" || obsPhase === "connecting" || obsPhase === "reconnecting"
+          ? "busy"
+          : "idle";
+
+  const streamPhase = studio.stream?.phase ?? "idle";
+  elements.studioStreamState.textContent = streamPhaseLabel(streamPhase);
+  elements.studioStreamDetail.textContent = `${formatElapsed(
+    studio.stream?.elapsedMs,
+  )} / ${studio.stream?.kbps ? `${formatNumber(studio.stream.kbps)} kbps` : "- kbps"} / drop ${
+    formatNumber(studio.stream?.droppedFrames)
+  }`;
+  elements.studioStreamState.parentElement.dataset.state =
+    streamPhase === "live"
+      ? "live"
+      : streamPhase === "error" || streamPhase === "unknown"
+        ? "error"
+        : streamPhase === "starting" || streamPhase === "stopping"
+          ? "busy"
+          : "idle";
+
+  const slots = studio.image?.slots ?? [];
+  if (!slots.some((slot) => slot.id === studio.image.activeSlotId)) {
+    studio.image.activeSlotId = slots[0]?.id ?? null;
+  }
+  const active = activeStudioSlot();
+  elements.studioSlotSelect.replaceChildren(
+    optionNode("", slots.length ? "スロットを選択" : "スロットなし"),
+    ...slots.map((slot) => optionNode(slot.id, slot.label || slot.sourceName)),
+  );
+  elements.studioSlotSelect.value = active?.id ?? "";
+  elements.studioFit.value = active?.fit ?? "contain";
+
+  renderStudioImage(active);
+  renderStudioHistory(active);
+
+  const apply = studio.image?.apply ?? { kind: "idle" };
+  const imageInputAvailable = canApplyImage(studio) && !studioActionBusy;
+  const obsReady = obsPhase === "ready";
+  elements.studioPrepareButton.disabled =
+    studioActionBusy ||
+    ["launching", "connecting"].includes(obsPhase);
+  elements.studioStartButton.disabled =
+    studioActionBusy || !obsReady || !["idle", "error"].includes(streamPhase);
+  elements.studioStopButton.disabled =
+    studioActionBusy || !["live", "unknown"].includes(streamPhase);
+  elements.studioShowButton.disabled = studioActionBusy || !enabled;
+  elements.studioAddSlotButton.disabled = studioActionBusy || !enabled;
+  elements.studioDropzone.setAttribute(
+    "aria-disabled",
+    String(!imageInputAvailable),
+  );
+  elements.studioFileInput.disabled = !imageInputAvailable;
+  elements.studioFit.disabled = !active || !imageInputAvailable;
+
+  const warning =
+    apply.kind === "failed" || apply.kind === "uncertain"
+      ? apply.message || "画像の状態を確認してください。"
+      : studio.obs?.message;
+  elements.studioWarning.textContent = warning ?? "";
+  elements.studioWarning.hidden = !warning;
+}
+
+function renderStudioImage(slot) {
+  const apply = studio.image?.apply ?? { kind: "idle" };
+  const presentation = studioImagePresentation(slot, apply, studioActionBusy);
+  elements.studioImageState.textContent = presentation.label;
+  elements.studioImageState.parentElement.dataset.state = presentation.state;
+  if (!slot) {
+    elements.studioImageDetail.textContent = "スロットを追加してください";
+  } else if (slot.current) {
+    elements.studioImageDetail.textContent = slot.available
+      ? `${slot.label} / ${slot.sourceName}`
+      : slot.message || "OBS ソースを確認してください";
+    elements.studioImageName.textContent = slot.current.originalName;
+    elements.studioImageDimensions.textContent = `${slot.current.width} × ${slot.current.height} / ${formatBytes(
+      slot.current.byteSize,
+    )}`;
+  } else {
+    elements.studioImageDetail.textContent = slot.available
+      ? `${slot.label} / 画像を選択`
+      : slot.message || "OBS に接続すると画像を選択できます";
+    elements.studioImageName.textContent = "画像なし";
+    elements.studioImageDimensions.textContent = "-";
+  }
+
+  const asset = slot?.current;
+  elements.studioImagePreview.hidden = !asset;
+  elements.studioImagePlaceholder.hidden = Boolean(asset);
+  if (!asset) {
+    elements.studioImagePreview.removeAttribute("src");
+    return;
+  }
+  loadStudioImageData(asset).then((url) => {
+    if (activeStudioSlot()?.current?.id === asset.id && url) {
+      elements.studioImagePreview.src = url;
+      elements.studioImagePreview.alt = asset.originalName;
+    }
+  });
+}
+
+function renderStudioHistory(slot) {
+  const renderKey = studioHistoryRenderKey(
+    slot,
+    studioActionBusy,
+    studio.image?.apply?.kind,
+  );
+  if (renderKey === lastStudioHistoryRenderKey) return;
+  lastStudioHistoryRenderKey = renderKey;
+  elements.studioHistoryList.replaceChildren();
+  if (!slot?.history?.length) {
+    const empty = document.createElement("li");
+    empty.className = "studio-history-empty";
+    empty.textContent = "画像を適用すると履歴が残ります";
+    elements.studioHistoryList.append(empty);
+    return;
+  }
+  for (const entry of slot.history) {
+    const item = document.createElement("li");
+    item.className = "studio-history-item";
+    const thumbnail = document.createElement("span");
+    thumbnail.className = "studio-history-thumb";
+    thumbnail.textContent = "画像";
+    const copy = document.createElement("span");
+    copy.className = "studio-history-copy";
+    const name = document.createElement("strong");
+    name.textContent = entry.originalName || "画像";
+    const meta = document.createElement("span");
+    meta.textContent = `${entry.width} × ${entry.height} ${
+      entry.appliedAt ? "適用済み" : "未適用"
+    }`;
+    copy.append(name, meta);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button quiet";
+    button.textContent =
+      slot.currentAssetId === entry.assetId ? "再適用" : "戻す";
+    button.disabled =
+      studioActionBusy ||
+      ["importing", "applying"].includes(studio.image?.apply?.kind);
+    button.addEventListener("click", () => restoreStudioImage(entry.assetId));
+    item.append(thumbnail, copy, button);
+    elements.studioHistoryList.append(item);
+    const asset =
+      fallbackStudioAssets.get(entry.assetId) ?? {
+        id: entry.assetId,
+        slotId: slot.id,
+        originalName: entry.originalName,
+        _previewUrl: null,
+      };
+    loadStudioImageData(asset).then((url) => {
+      if (!url) return;
+      const image = document.createElement("img");
+      image.alt = "";
+      image.src = url;
+      thumbnail.replaceChildren(image);
+    });
+  }
+}
+
+async function loadStudioImageData(asset) {
+  if (!asset?.id) return "";
+  if (asset._previewUrl) return asset._previewUrl;
+  if (studioImageCache.has(asset.id)) return studioImageCache.get(asset.id);
+  const pending = invoke("studio_image_data_url", {
+    slotId: asset.slotId || activeStudioSlot()?.id,
+    assetId: asset.id,
+    thumbnail: true,
+  })
+    .then((url) => {
+      studioImageCache.set(asset.id, url);
+      return url;
+    })
+    .catch(() => "");
+  studioImageCache.set(asset.id, pending);
+  return pending;
+}
+
+function activeStudioSlot() {
+  return (studio.image?.slots ?? []).find(
+    (slot) => slot.id === studio.image?.activeSlotId,
+  );
+}
+
+function optionNode(value, label) {
+  const option = document.createElement("option");
+  option.value = value;
+  option.textContent = label;
+  return option;
+}
+
+function studioSummaryText() {
+  if (studio.obs?.phase !== "ready") return "OBS の準備が必要です。";
+  if (studio.stream?.phase === "live") return "OBS 接続済み / 配信中";
+  return `OBS 接続済み / シーン: ${studio.obs.scene ?? "-"}`;
+}
+
+function obsPhaseLabel(phase) {
+  return (
+    {
+      not_installed: "未インストール",
+      stopped: "未起動",
+      launching: "起動中",
+      connecting: "接続中",
+      needs_attention: "OBS 側の確認が必要",
+      ready: "接続済み",
+      reconnecting: "再接続中",
+      incompatible: "バージョン非対応",
+    }[phase] ?? "未起動"
+  );
+}
+
+function streamPhaseLabel(phase) {
+  return (
+    {
+      idle: "待機中",
+      starting: "開始中",
+      live: "配信中",
+      stopping: "停止中",
+      error: "エラー",
+      unknown: "状態を確認中",
+    }[phase] ?? "待機中"
+  );
+}
+
+function formatElapsed(milliseconds) {
+  const total = Math.max(0, Math.floor((Number(milliseconds) || 0) / 1000));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  return [hours, minutes, seconds]
+    .map((value) => String(value).padStart(2, "0"))
+    .join(":");
+}
+
+function formatBytes(value) {
+  const bytes = Number(value) || 0;
+  return bytes < 1024 * 1024
+    ? `${Math.max(1, Math.round(bytes / 1024))} KiB`
+    : `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 }
 
 function renderSnapshot(snapshot) {
@@ -512,8 +1038,8 @@ function renderSnapshot(snapshot) {
     elements.warningBanner.hidden = true;
   }
 
-  if (snapshot.overlayUrl) {
-    elements.preview.src = snapshot.overlayUrl;
+  if (snapshot.previewUrl) {
+    elements.preview.src = snapshot.previewUrl;
   }
 
   renderObs(snapshot.obs);
@@ -583,11 +1109,11 @@ async function refreshStatus() {
 
 async function copyManualUrl() {
   try {
+    const manualUrl = await invoke("obs_manual_url");
     await navigator.clipboard.writeText(manualUrl);
   } catch {
-    elements.manualUrl.focus();
-    elements.manualUrl.select();
-    document.execCommand("copy");
+    showToast("OBS 用 URL をコピーできませんでした", true);
+    return;
   }
   showToast("OBS 用 URL をコピーしました");
 }
@@ -736,7 +1262,7 @@ async function setupObs() {
       obs ?? {
         state: "manual",
         sourceName: config.obs.sourceName,
-        message: `${errorText(error)}\n手動設定用 URL を利用できます。`,
+        message: `${errorText(error)}\nOBS 用 URL をコピーできます。`,
       },
     );
     showToast(errorText(error), true);
@@ -868,6 +1394,217 @@ async function openLogs() {
   }
 }
 
+async function refreshStudio() {
+  try {
+    const snapshot = await invoke("studio_get_snapshot");
+    setStudioSnapshot(snapshot);
+  } catch (error) {
+    elements.studioSummary.textContent = errorText(error);
+  }
+}
+
+async function runStudioAction(action) {
+  if (studioActionBusy) return;
+  studioActionBusy = true;
+  renderStudio();
+  try {
+    const response = await action();
+    if (response?.snapshot) {
+      setStudioSnapshot(response.snapshot);
+    } else if (response?.revision !== undefined) {
+      setStudioSnapshot(response);
+    }
+    await refreshStudio();
+  } catch (error) {
+    showToast(errorText(error), true);
+    await refreshStudio();
+  } finally {
+    studioActionBusy = false;
+    renderStudio();
+  }
+}
+
+async function toggleStudioEnabled() {
+  const enabled = elements.studioEnabled.checked;
+  elements.studioEnabled.disabled = true;
+  try {
+    const saved = await invoke("set_config", {
+      patch: { studio: { enabled } },
+    });
+    config = clone(saved);
+    studio.enabled = enabled;
+    studio.config = clone(saved.studio);
+    if (!enabled) {
+      studio.obs = createStudioState(EMPTY_STUDIO_STATE).obs;
+      studio.stream = createStudioState(EMPTY_STUDIO_STATE).stream;
+    } else {
+      studioActionBusy = true;
+      renderStudio();
+      try {
+        const snapshot = await invoke("studio_prepare");
+        if (snapshot?.revision !== undefined) {
+          setStudioSnapshot(snapshot);
+        }
+      } catch (error) {
+        showToast(errorText(error), true);
+      } finally {
+        studioActionBusy = false;
+      }
+    }
+    elements.saveState.textContent = "保存しました";
+    await refreshStudio();
+  } catch (error) {
+    showToast(errorText(error), true);
+    elements.studioEnabled.checked = !enabled;
+  } finally {
+    elements.studioEnabled.disabled = false;
+    studioActionBusy = false;
+    renderStudio();
+  }
+}
+
+function selectStudioSlot() {
+  studio.image.activeSlotId = elements.studioSlotSelect.value || null;
+  renderStudio();
+}
+
+function openStudioSlotDialog() {
+  elements.studioSlotMode.value = "managed";
+  elements.studioSlotLabel.value = `画像 ${(studio.image?.slots?.length ?? 0) + 1}`;
+  elements.studioSlotSource.value = "";
+  elements.studioSlotScene.value = studio.obs?.scene ?? "";
+  elements.studioSlotConfirm.checked = false;
+  elements.studioBindFields.hidden = true;
+  if (!elements.studioSlotDialog.open) {
+    elements.studioSlotDialog.showModal();
+  }
+  elements.studioSlotLabel.focus();
+}
+
+function updateStudioSlotMode() {
+  const bound = elements.studioSlotMode.value === "bound";
+  elements.studioBindFields.hidden = !bound;
+  if (bound) elements.studioSlotSource.focus();
+}
+
+async function submitStudioSlot(event) {
+  event.preventDefault();
+  const label = elements.studioSlotLabel.value.trim();
+  if (!label) {
+    elements.studioSlotLabel.focus();
+    return;
+  }
+  const mode = elements.studioSlotMode.value;
+  if (mode === "bound") {
+    const sourceName = elements.studioSlotSource.value.trim();
+    if (!sourceName || !elements.studioSlotConfirm.checked) {
+      showToast("ソース名を確認し、変更の許可へチェックしてください", true);
+      return;
+    }
+    elements.studioSlotDialog.close();
+    await runStudioAction(() =>
+      invoke("studio_bind_image_source", {
+        slotId:
+          activeStudioSlot()?.id ??
+          globalThis.crypto?.randomUUID?.() ??
+          `slot-${Date.now()}`,
+        sourceName,
+        sceneName: elements.studioSlotScene.value.trim() || null,
+        manageTransform: true,
+      }),
+    );
+    return;
+  }
+  elements.studioSlotDialog.close();
+  await runStudioAction(() =>
+    invoke("studio_create_managed_slot", {
+      label,
+      fit: elements.studioFit.value || "contain",
+    }),
+  );
+}
+
+function pickStudioImage() {
+  const slot = activeStudioSlot();
+  if (!studio.enabled) return;
+  if (!slot) {
+    showToast("先に画像スロットを追加してください", true);
+    return;
+  }
+  if (!canApplyImage(studio) || studioActionBusy || elements.studioFileInput.disabled) {
+    showToast("画像の取り込みまたは適用が完了してから選択してください", true);
+    return;
+  }
+  elements.studioFileInput.click();
+}
+
+async function handleStudioFile(file) {
+  if (!file || !studio.enabled) return;
+  const slot = activeStudioSlot();
+  if (!slot) {
+    showToast("先に画像スロットを追加してください", true);
+    return;
+  }
+  if (!isSupportedStudioImageFile(file)) {
+    showToast("PNG または JPEG を選択してください", true);
+    return;
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    showToast("画像は 20 MiB 以下にしてください", true);
+    return;
+  }
+  await runStudioAction(async () => {
+    studio.image.apply = {
+      kind: "importing",
+      slotId: slot.id,
+      progress: null,
+    };
+    renderStudio();
+    const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+    const imported = await invoke("studio_import_image", {
+      slotId: slot.id,
+      originalName: file.name,
+      bytes,
+    });
+    if (imported.warning) showToast(imported.warning, true);
+    studio.image.apply = {
+      kind: "applying",
+      slotId: slot.id,
+      assetId: imported.asset.id,
+    };
+    renderStudio();
+    const result = await invoke("studio_apply_image", {
+      slotId: slot.id,
+      assetId: imported.asset.id,
+    });
+    showToast(result.message || "画像を適用しました");
+    return null;
+  });
+}
+
+async function restoreStudioImage(assetId) {
+  const slot = activeStudioSlot();
+  if (!slot || studioActionBusy) return;
+  await runStudioAction(() =>
+    invoke("studio_restore_image", {
+      slotId: slot.id,
+      assetId,
+    }),
+  );
+}
+
+async function changeStudioFit() {
+  const slot = activeStudioSlot();
+  if (!slot || studioActionBusy) return;
+  const fit = elements.studioFit.value;
+  await runStudioAction(() =>
+    invoke("studio_set_image_fit", {
+      slotId: slot.id,
+      fit,
+    }),
+  );
+}
+
 function bindRange(element, createPatch) {
   element.addEventListener("input", () => {
     queuePatch(createPatch(element.value));
@@ -935,6 +1672,66 @@ function bindEvents() {
   });
   elements.updateInstallButton.addEventListener("click", installAvailableUpdate);
   elements.obsSetupButton.addEventListener("click", setupObs);
+  elements.studioEnabled.addEventListener("change", toggleStudioEnabled);
+  elements.studioPrepareButton.addEventListener("click", () =>
+    runStudioAction(() => invoke("studio_prepare")),
+  );
+  elements.studioStartButton.addEventListener("click", () =>
+    runStudioAction(() => invoke("studio_start_stream")),
+  );
+  elements.studioStopButton.addEventListener("click", () =>
+    runStudioAction(() => invoke("studio_stop_stream")),
+  );
+  elements.studioShowButton.addEventListener("click", () =>
+    runStudioAction(() => invoke("studio_show_obs")),
+  );
+  elements.studioSlotSelect.addEventListener("change", selectStudioSlot);
+  elements.studioAddSlotButton.addEventListener("click", openStudioSlotDialog);
+  elements.studioSlotMode.addEventListener("change", updateStudioSlotMode);
+  elements.studioSlotForm.addEventListener("submit", submitStudioSlot);
+  elements.studioSlotCancel.addEventListener("click", () =>
+    elements.studioSlotDialog.close(),
+  );
+  elements.studioFit.addEventListener("change", changeStudioFit);
+  elements.studioDropzone.addEventListener("click", pickStudioImage);
+  elements.studioDropzone.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      pickStudioImage();
+    }
+  });
+  elements.studioFileInput.addEventListener("change", () => {
+    const file = elements.studioFileInput.files?.[0];
+    elements.studioFileInput.value = "";
+    handleStudioFile(file);
+  });
+  elements.studioFileInput.addEventListener("click", (event) => {
+    event.stopPropagation();
+  });
+  elements.studioDropzone.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    const acceptsFile = !elements.studioFileInput.disabled && Boolean(activeStudioSlot());
+    if (event.dataTransfer) event.dataTransfer.dropEffect = acceptsFile ? "copy" : "none";
+    elements.studioDropzone.dataset.dragging = String(acceptsFile);
+  });
+  elements.studioDropzone.addEventListener("dragleave", (event) => {
+    if (!elements.studioDropzone.contains(event.relatedTarget)) {
+      elements.studioDropzone.dataset.dragging = "false";
+    }
+  });
+  elements.studioDropzone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    elements.studioDropzone.dataset.dragging = "false";
+    if (elements.studioFileInput.disabled || !activeStudioSlot()) {
+      showToast("先に画像スロットを追加し、ほかの画像処理の完了を待ってください", true);
+      return;
+    }
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (files.length > 1) {
+      showToast("複数ファイルのうち最初の 1 件だけを使用します");
+    }
+    handleStudioFile(files[0]);
+  });
   elements.connectButton.addEventListener("click", connectSource);
   elements.disconnectButton.addEventListener("click", disconnectSource);
   elements.mockDemoButton.addEventListener("click", startMockDemo);
@@ -972,6 +1769,12 @@ async function listenForNativeEvents() {
   await tauriEvents.listen("update-available", (event) => {
     showUpdateNotice(event.payload);
   });
+  await tauriEvents.listen("studio://state", (event) => {
+    const payload = event.payload?.snapshot ?? event.payload;
+    if (payload?.revision !== undefined) {
+      setStudioSnapshot(payload);
+    }
+  });
   const pendingUpdate = await invoke("get_update_notice");
   if (pendingUpdate) {
     showUpdateNotice(pendingUpdate);
@@ -983,7 +1786,7 @@ async function init() {
   try {
     const snapshot = await invoke("get_snapshot");
     renderSnapshot(snapshot);
-    if (!snapshot.overlayUrl) {
+    if (!snapshot.previewUrl) {
       elements.previewEmpty.hidden = false;
     }
   } catch (error) {
@@ -991,15 +1794,10 @@ async function init() {
     showToast(errorText(error), true);
   }
 
-  try {
-    manualUrl = await invoke("obs_manual_url");
-  } catch {
-    manualUrl = fallback.manualUrl;
-  }
-  elements.manualUrl.value = manualUrl;
-
   await refreshStatus();
   statusTimer = window.setInterval(refreshStatus, 1500);
+  await refreshStudio();
+  studioTimer = window.setInterval(refreshStudio, 2000);
   listenForNativeEvents().catch(() => {});
   document.documentElement.dataset.nicoflow = "ready";
 }

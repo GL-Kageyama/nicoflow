@@ -4,9 +4,10 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use serde_json::Value;
+use tauri::Emitter;
 use tauri::State;
 
-use crate::config::{self, Config, FieldError};
+use crate::config::{self, Config, FieldError, ImageFit};
 use crate::doctor::{self, Check};
 use crate::output::{obs::ObsState, EnsureResult, Output};
 use crate::source;
@@ -14,6 +15,10 @@ use crate::state::{
     now_ms, AppState, Author, ChatComment, ConnStatus, Event, MessageKind, ObsSnapshot, Run,
     ServerStats, Snapshot,
 };
+use crate::studio::types::EngineError;
+use crate::studio::{ImportedAsset, StudioSnapshot};
+
+type StudioCommandError = Box<EngineError>;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,7 +46,7 @@ pub async fn snapshot(state: &Arc<AppState>) -> Snapshot {
         ObsState::Failed { reason } => (
             "manual",
             Some(format!(
-                "OBS に自動で追加できませんでした。{}\n手動設定用 URL を利用できます。",
+                "OBS に自動で追加できませんでした。{}\nOBS 用 URL をコピーできます。",
                 reason
             )),
         ),
@@ -56,7 +61,7 @@ pub async fn snapshot(state: &Arc<AppState>) -> Snapshot {
         },
         last_url: state.last_url.lock().clone(),
         paused: state.paused.load(Ordering::Relaxed),
-        overlay_url: state.overlay_url(true),
+        preview_url: state.preview_url(),
         warnings: state.startup_warnings.lock().clone(),
     }
 }
@@ -76,23 +81,22 @@ pub async fn apply_config_patch(
     state: &Arc<AppState>,
     patch: &Value,
 ) -> Result<Config, Vec<FieldError>> {
-    let previous = state.config();
-    let next = config::merge_patch(&previous, patch)?;
-    config::save_to(&state.config_path, &next).map_err(|error| {
-        vec![FieldError {
-            path: "config".into(),
-            message: error.to_string(),
-        }]
-    })?;
-    state.set_config(next.clone());
+    let next = {
+        let _config_guard = state.config_write_lock.lock();
+        let previous = state.config();
+        let next = config::merge_patch(&previous, patch)?;
+        config::save_to(&state.config_path, &next).map_err(|error| {
+            vec![FieldError {
+                path: "config".into(),
+                message: error.to_string(),
+            }]
+        })?;
+        state.set_config(next.clone());
+        next
+    };
     let _ = state.hub.send(Event::Config {
         config: next.clone(),
     });
-    if previous.server.token != next.server.token {
-        if let Err(error) = state.refresh_obs_endpoint().await {
-            tracing::warn!(%error, "OBS source endpoint refresh failed; manual setup remains available");
-        }
-    }
     Ok(next)
 }
 
@@ -184,7 +188,7 @@ pub async fn set_paused(state: State<'_, Arc<AppState>>, paused: bool) -> Result
 
 #[tauri::command]
 pub async fn obs_manual_url(state: State<'_, Arc<AppState>>) -> Result<String, String> {
-    Ok(state.overlay_url(false))
+    Ok(state.overlay_url())
 }
 
 #[tauri::command]
@@ -194,6 +198,170 @@ pub async fn obs_setup(state: State<'_, Arc<AppState>>) -> Result<EnsureResult, 
         .ensure()
         .await
         .map_err(|error| format!("{}\n{}", error.user_message(), error.reason()))
+}
+
+fn studio_error(error: crate::studio::StudioError) -> StudioCommandError {
+    Box::new(error.envelope())
+}
+
+#[tauri::command]
+pub async fn studio_get_snapshot(
+    state: State<'_, Arc<AppState>>,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    Ok(state.studio.snapshot().await)
+}
+
+#[tauri::command]
+pub async fn studio_prepare(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state.studio.prepare().await.map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_show_obs(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), StudioCommandError> {
+    state.studio.show_obs().await.map_err(studio_error)?;
+    let snapshot = state.studio.snapshot().await;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn studio_start_stream(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state.studio.start_stream().await.map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_stop_stream(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state.studio.stop_stream().await.map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_create_managed_slot(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    label: String,
+    fit: ImageFit,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state
+        .studio
+        .create_managed_slot(label, fit)
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_bind_image_source(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    slot_id: String,
+    source_name: String,
+    scene_name: Option<String>,
+    manage_transform: bool,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state
+        .studio
+        .bind_image_source(&slot_id, &source_name, scene_name, manage_transform)
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_import_image(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    slot_id: String,
+    original_name: String,
+    bytes: Vec<u8>,
+) -> Result<ImportedAsset, StudioCommandError> {
+    let imported = state
+        .studio
+        .import_image(slot_id, original_name, bytes)
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", state.studio.snapshot().await);
+    Ok(imported)
+}
+
+#[tauri::command]
+pub async fn studio_apply_image(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    slot_id: String,
+    asset_id: String,
+) -> Result<crate::studio::ApplyResult, StudioCommandError> {
+    let result = state
+        .studio
+        .apply_image(&slot_id, &asset_id)
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", state.studio.snapshot().await);
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn studio_restore_image(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    slot_id: String,
+    asset_id: String,
+) -> Result<crate::studio::ApplyResult, StudioCommandError> {
+    let result = state
+        .studio
+        .restore_image(&slot_id, &asset_id)
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", state.studio.snapshot().await);
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn studio_set_image_fit(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    slot_id: String,
+    fit: ImageFit,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state
+        .studio
+        .set_image_fit(&slot_id, fit)
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_image_data_url(
+    state: State<'_, Arc<AppState>>,
+    slot_id: String,
+    asset_id: String,
+    thumbnail: bool,
+) -> Result<String, StudioCommandError> {
+    state
+        .studio
+        .image_data_url(&slot_id, &asset_id, thumbnail)
+        .map_err(studio_error)
 }
 
 fn log_directory() -> Result<PathBuf, String> {
@@ -261,20 +429,29 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn token_patch_updates_the_manual_url_without_requiring_obs() {
+    async fn concurrent_config_patches_do_not_lose_updates() {
         let (state, path) = temp_state();
-        let next = apply_config_patch(&state, &json!({"server":{"token":"new-token"}}))
+        let duration_state = state.clone();
+        let opacity_state = state.clone();
+        let duration = tokio::spawn(async move {
+            apply_config_patch(&duration_state, &json!({"overlay":{"durationMs":7000}})).await
+        });
+        let opacity = tokio::spawn(async move {
+            apply_config_patch(&opacity_state, &json!({"overlay":{"opacity":0.6}})).await
+        });
+        duration
             .await
-            .expect("token patch");
+            .expect("duration join")
+            .expect("duration patch");
+        opacity.await.expect("opacity join").expect("opacity patch");
 
-        assert_eq!(next.server.token, "new-token");
-        assert_eq!(
-            state.overlay_url(false),
-            "http://127.0.0.1:8787/overlay?token=new-token"
-        );
+        let current = state.config();
+        assert_eq!(current.overlay.duration_ms, 7000);
+        assert_eq!(current.overlay.opacity, 0.6);
         let (loaded, warnings) = config::load_from(&path);
         assert!(warnings.is_empty());
-        assert_eq!(loaded.server.token, "new-token");
+        assert_eq!(loaded.overlay.duration_ms, 7000);
+        assert_eq!(loaded.overlay.opacity, 0.6);
         let _ = std::fs::remove_file(path);
     }
 
@@ -304,7 +481,8 @@ mod tests {
         let (state, _path) = temp_state();
         state.startup_warnings.lock().push("warning".into());
         let snapshot = snapshot(&state).await;
-        assert!(snapshot.overlay_url.contains("preview=1"));
+        assert!(snapshot.preview_url.ends_with("/preview"));
+        assert!(!snapshot.preview_url.contains("token"));
         assert_eq!(snapshot.warnings, ["warning"]);
         assert_eq!(snapshot.obs.state, "disconnected");
     }

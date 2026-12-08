@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{Updater, UpdaterExt};
 
 use crate::state::{AppState, ConnStatus};
+use crate::studio::StreamPhase;
 
 pub const CHECK_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
 const UPDATE_STATE_FILE: &str = "update-state.json";
@@ -72,10 +73,21 @@ fn parse_runtime_config(
 }
 
 pub fn startup_check_due(status: &ConnStatus, last_check_ms: Option<u64>, now_ms: u64) -> bool {
-    !matches!(status, ConnStatus::Live { .. })
+    !update_blocked_by_source(status)
         && last_check_ms
             .map(|last| now_ms.saturating_sub(last) >= CHECK_INTERVAL_MS)
             .unwrap_or(true)
+}
+
+fn update_blocked_by_source(status: &ConnStatus) -> bool {
+    matches!(status, ConnStatus::Live { .. })
+}
+
+fn update_blocked_by_studio_stream(phase: StreamPhase) -> bool {
+    matches!(
+        phase,
+        StreamPhase::Starting | StreamPhase::Live | StreamPhase::Stopping | StreamPhase::Unknown
+    )
 }
 
 fn update_state_path() -> PathBuf {
@@ -142,7 +154,9 @@ pub fn spawn_startup_check(
     };
     let check_path = update_state_path();
     let last_check = read_last_check(&check_path);
-    if !startup_check_due(&state.current_status(), last_check, now_ms()) {
+    if update_blocked_by_studio_stream(state.studio.snapshot_sync().stream.phase)
+        || !startup_check_due(&state.current_status(), last_check, now_ms())
+    {
         return;
     }
 
@@ -162,8 +176,12 @@ pub fn spawn_startup_check(
             }
         };
 
-        if matches!(state.current_status(), ConnStatus::Live { .. }) {
-            tracing::info!("update prompt suppressed because the source is live");
+        if matches!(state.current_status(), ConnStatus::Live { .. })
+            || update_blocked_by_studio_stream(state.studio.snapshot_sync().stream.phase)
+        {
+            tracing::info!(
+                "update prompt suppressed because a live source or studio stream is active"
+            );
             return;
         }
 
@@ -201,7 +219,9 @@ pub async fn install_update(
     app: AppHandle,
     state: tauri::State<'_, Arc<AppState>>,
 ) -> Result<(), String> {
-    if matches!(state.current_status(), ConnStatus::Live { .. }) {
+    if matches!(state.current_status(), ConnStatus::Live { .. })
+        || update_blocked_by_studio_stream(state.studio.snapshot_sync().stream.phase)
+    {
         return Err("配信中は更新をインストールできません".into());
     }
     let config = runtime_config()?.ok_or_else(|| "自動更新が設定されていません".to_string())?;
@@ -211,7 +231,9 @@ pub async fn install_update(
         .await
         .map_err(|error| format!("更新を確認できません: {error}"))?
         .ok_or_else(|| "利用できる更新はありません".to_string())?;
-    if matches!(state.current_status(), ConnStatus::Live { .. }) {
+    if matches!(state.current_status(), ConnStatus::Live { .. })
+        || update_blocked_by_studio_stream(state.studio.snapshot_sync().stream.phase)
+    {
         return Err("配信中は更新をインストールできません".into());
     }
 
@@ -246,6 +268,20 @@ mod tests {
     #[test]
     fn startup_gate_never_runs_while_live() {
         assert!(!startup_check_due(&ConnStatus::Live { since: 1 }, None, 2));
+    }
+
+    #[test]
+    fn studio_stream_phases_block_update_installation() {
+        assert!(!update_blocked_by_studio_stream(StreamPhase::Idle));
+        assert!(!update_blocked_by_studio_stream(StreamPhase::Error));
+        for phase in [
+            StreamPhase::Starting,
+            StreamPhase::Live,
+            StreamPhase::Stopping,
+            StreamPhase::Unknown,
+        ] {
+            assert!(update_blocked_by_studio_stream(phase));
+        }
     }
 
     #[test]

@@ -32,7 +32,7 @@ impl OutputError {
             Self::Config(_) => "OBS の websocket 設定を確認してください。",
             Self::Connection(_) => "OBS を起動し、websocket を有効にしてください。",
             Self::Protocol(_) => "OBS のシーン設定を確認して再試行してください。",
-            Self::Unavailable(_) => "手動設定用 URL を OBS のブラウザソースに貼ってください。",
+            Self::Unavailable(_) => "OBS 用 URL をコピーしてブラウザソースへ貼ってください。",
         }
     }
 

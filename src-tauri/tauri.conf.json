@@ -12,6 +12,7 @@
       {
         "label": "main",
         "title": "NicoFlow",
+        "dragDropEnabled": false,
         "width": 960,
         "height": 720,
         "minWidth": 720,

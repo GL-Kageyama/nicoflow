@@ -1,10 +1,10 @@
 # NicoFlow
 
 YouTube Live のコメントを、OBS のブラウザソース上でニコニコ風に流す
-Windows / macOS 向けデスクトップアプリです。配信 URL を貼るだけで、自動設定に
-対応した OBS シーンへコメント用ソースを追加できます。
+Windows / macOS 向けデスクトップアプリです。NicoFlow から OBS を裏方として起動し、
+配信開始・停止、画像差し替え、表示復旧まで操作できます。
 
-![NicoFlow のメイン画面](docs/images/main-window.png)
+![NicoFlow の配信スタジオ](docs/images/studio-ready.png)
 
 > **注意:** NicoFlow は YouTube Web クライアントの Innertube エンドポイントから
 > 公開チャットを取得します。これは公式に文書化された API ではありません。
@@ -19,6 +19,9 @@ NicoFlow は YouTube、Google、OBS から承認または提携を受けてい�
 ## 特長
 
 - YouTube Live のコメントを、固定コメントやスーパーチャットを含めて描画する
+- NicoFlow から OBS を自動起動し、準備後に非表示にする
+- NicoFlow から配信を開始・停止し、必要なときは `OBS を表示` で復旧する
+- 配信を止めずに管理画像を差し替え、履歴から直前の画像へ戻す
 - OBS の現在のシーンへブラウザソースを自動作成する
 - アプリ内プレビューと OBS 出力で同じ描画コードを使う
 - 速さ、文字サイズ、密度、透明度、色、フォントなどを再読み込みなしで変更する
@@ -39,13 +42,17 @@ NicoFlow は YouTube、Google、OBS から承認または提携を受けてい�
 
 ## はじめかた
 
-1. OBS を起動し、コメントを表示するシーンを開きます。
-2. NicoFlow を起動し、`配信 / リプレイ URL` に公開中の YouTube Live URL を貼ります。
-3. `開始` を押します。
-4. OBS に `NicoFlow` ブラウザソースが作成されたことを確認します。
+1. NicoFlow を起動します。
+2. `OBS Hidden Studio` をオンにします。OBS が無ければ NicoFlow が起動します。
+3. OBS が `接続済み` になるまで待ちます。初回だけ `OBS を表示` から
+   配信先、映像、音声を設定します。
+4. 必要なら `スロットを追加` から画像を登録します。
+5. `配信 / リプレイ URL` に公開中の YouTube Live URL を貼り、`開始` を押します。
+6. `配信開始` を押します。終了時は `配信終了` を押してから NicoFlow を終了します。
 
-自動設定に失敗した場合は、`手動設定用 URL` を OBS のブラウザソースへ貼ってください。
-初回起動から OBS 設定までの詳細は [導入ガイド](docs/GETTING_STARTED.md) にあります。
+NicoFlow が起動した OBS は、NicoFlow の終了時に一緒に終了します。自分で先に起動した
+OBS は NicoFlow の所有物として扱わず、終了時にも残します。詳細は
+[配信開始ガイド](docs/LIVE_SETUP.md) と [導入ガイド](docs/GETTING_STARTED.md) にあります。
 
 動作確認だけを行う場合は `デモ` を押します。30 秒間、サンプルコメントが
 アプリ内プレビューへ流れます。
@@ -85,7 +92,7 @@ EXE を任意のフォルダへ置いて起動します。Windows 10 / 11 では
 | YouTube Studio から OBS、NicoFlow まで配信を始める | [配信開始ガイド](docs/LIVE_SETUP.md) |
 | インストールして最初の配信に接続する | [導入ガイド](docs/GETTING_STARTED.md) |
 | 日常の操作と設定項目を確認する | [使い方](docs/USAGE.md) |
-| OBS の自動設定・手動設定を確認する | [OBS の設定](docs/OBS.md) |
+| OBS の自動起動・表示復旧・手動設定を確認する | [OBS の設定](docs/OBS.md) |
 | 表示や接続の問題を解決する | [トラブルシューティング](docs/TROUBLESHOOTING.md) |
 | YouTube の利用条件とデータ取扱いを確認する | [利用条件とデータ取扱い](docs/TOS.md) |
 | 署名済みインストーラを作る | [署名と公証](docs/SIGNING.md) |

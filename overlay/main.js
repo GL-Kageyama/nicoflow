@@ -74,7 +74,7 @@ const COMMAND_COLORS = {
 };
 
 const query = new URLSearchParams(location.search);
-const preview = query.get("preview") === "1";
+const preview = query.get("preview") === "1" || location.pathname === "/preview";
 const demoMode = query.get("demo") === "1";
 const benchMode = query.get("bench") === "1";
 const root = document.querySelector("#overlay");
@@ -563,8 +563,8 @@ function handleEvent(event) {
 
 function connectWS() {
   const params = new URLSearchParams();
-  if (query.get("token")) params.set("token", query.get("token"));
   if (preview) params.set("preview", "1");
+  else if (query.get("token")) params.set("token", query.get("token"));
   const protocol = location.protocol === "https:" ? "wss" : "ws";
   const url = `${protocol}://${location.host}/ws?${params.toString()}`;
 

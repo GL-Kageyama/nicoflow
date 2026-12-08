@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc::Sender;
 
 use super::parse::{
-    extract_json_after, innertube_params, is_live, live_continuation, next_continuation,
-    parse_actions, ParsedAction,
+    extract_json_after, innertube_context, innertube_params, is_live, live_continuation,
+    next_continuation, parse_actions, ParsedAction,
 };
 use super::{Source, SourceError};
 use crate::state::{now_ms, ConnStatus, ErrorKind, Event};
@@ -24,6 +24,7 @@ pub struct Innertube {
     lang: String,
     api_key: String,
     client_version: String,
+    client_context: Value,
     continuation: Option<String>,
     waiting_for_start: bool,
     was_live: bool,
@@ -50,6 +51,7 @@ impl Innertube {
             lang,
             api_key: String::new(),
             client_version: String::new(),
+            client_context: json!({}),
             continuation: None,
             waiting_for_start: false,
             was_live: false,
@@ -76,6 +78,8 @@ impl Innertube {
         let html = response.text().await.map_err(network_error)?;
         let (api_key, client_version) =
             innertube_params(&html).map_err(|error| SourceError::Parse(error.to_string()))?;
+        let client_context =
+            innertube_context(&html).map_err(|error| SourceError::Parse(error.to_string()))?;
         let initial_text = extract_json_after(&html, "ytInitialData")
             .ok_or_else(|| SourceError::Parse("ytInitialData not found".into()))?;
         let initial = serde_json::from_str::<Value>(initial_text)
@@ -88,6 +92,7 @@ impl Innertube {
 
         self.api_key = api_key;
         self.client_version = client_version;
+        self.client_context = client_context;
         self.continuation = Some(continuation);
         self.waiting_for_start = is_live(&initial) == Some(false);
         Ok(())
@@ -97,15 +102,18 @@ impl Innertube {
         let continuation = self.continuation.clone().ok_or(SourceError::Parse(
             "continuation is missing before poll".into(),
         ))?;
+        let mut context = self.client_context.clone();
+        if let Some(client) = context.get_mut("client").and_then(Value::as_object_mut) {
+            client.insert("clientName".into(), Value::String("WEB".into()));
+            client.insert(
+                "clientVersion".into(),
+                Value::String(self.client_version.clone()),
+            );
+            client.insert("hl".into(), Value::String(self.lang.clone()));
+            client.insert("gl".into(), Value::String("JP".into()));
+        }
         let body = json!({
-            "context": {
-                "client": {
-                    "clientName": "WEB",
-                    "clientVersion": self.client_version,
-                    "hl": self.lang,
-                    "gl": "JP"
-                }
-            },
+            "context": context,
             "continuation": continuation
         });
         let response = self
@@ -448,7 +456,7 @@ mod tests {
         let page = include_str!("../../../testdata/watch_basic.html")
             .replace("\"isLive\": true", "\"isLive\": false");
         let empty = include_str!("../../../testdata/live_chat_nocont.json");
-        let (base, task) = fake_youtube(page, empty.into(), false).await;
+        let (base, task, _) = fake_youtube(page, empty.into(), false).await;
         let (tx, mut rx) = tokio::sync::mpsc::channel(32);
         let cancel = Arc::new(AtomicBool::new(false));
         let source_cancel = cancel.clone();
@@ -477,7 +485,7 @@ mod tests {
     async fn reconnects_after_a_transient_poll_failure() {
         let page = include_str!("../../../testdata/watch_basic.html").to_owned();
         let body = include_str!("../../../testdata/live_chat_basic.json").to_owned();
-        let (base, task) = fake_youtube(page, body, true).await;
+        let (base, task, _) = fake_youtube(page, body, true).await;
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
         let cancel = Arc::new(AtomicBool::new(false));
         let source_cancel = cancel.clone();
@@ -517,6 +525,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn poll_sends_the_complete_innertube_context() {
+        let page = include_str!("../../../testdata/watch_basic.html").to_owned();
+        let body = include_str!("../../../testdata/live_chat_basic.json").to_owned();
+        let (base, task, requests) = fake_youtube(page, body, false).await;
+        let mut source = Innertube::new_with_base("dQw4w9WgXcQ".into(), "ja".into(), &base);
+
+        source.resolve().await.expect("resolve");
+        source.poll_once().await.expect("poll");
+
+        let requests = requests.lock().await;
+        let request = requests.first().expect("poll request");
+        assert_eq!(request["context"]["client"]["visitorData"], "test-visitor");
+        assert_eq!(request["context"]["client"]["clientName"], "WEB");
+        assert_eq!(request["context"]["client"]["hl"], "ja");
+        assert_eq!(request["context"]["client"]["gl"], "JP");
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn optional_live_one_poll_smoke() {
         let Ok(url) = std::env::var("NICOFLOW_TEST_LIVE_URL") else {
             return;
@@ -531,20 +558,26 @@ mod tests {
         page_html: String,
         poll_body: String,
         fail_once: bool,
-    ) -> (String, tokio::task::JoinHandle<()>) {
+    ) -> (
+        String,
+        tokio::task::JoinHandle<()>,
+        Arc<tokio::sync::Mutex<Vec<Value>>>,
+    ) {
         #[derive(Clone)]
         struct Probe {
             page: String,
             body: String,
             fail_once: bool,
             polls: Arc<AtomicUsize>,
+            requests: Arc<tokio::sync::Mutex<Vec<Value>>>,
         }
 
         async fn page_handler(State(state): State<Probe>) -> String {
             state.page
         }
 
-        async fn poll_handler(State(state): State<Probe>) -> Response {
+        async fn poll_handler(State(state): State<Probe>, Json(body): Json<Value>) -> Response {
+            state.requests.lock().await.push(body);
             let count = state.polls.fetch_add(1, Ordering::Relaxed) + 1;
             if state.fail_once && count == 2 {
                 return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -553,11 +586,13 @@ mod tests {
             Json(value).into_response()
         }
 
+        let requests = Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let probe = Probe {
             page: page_html,
             body: poll_body,
             fail_once,
             polls: Arc::new(AtomicUsize::new(0)),
+            requests: requests.clone(),
         };
         let app = Router::new()
             .route("/live_chat", get(page_handler))
@@ -568,6 +603,6 @@ mod tests {
         let task = tokio::spawn(async move {
             axum::serve(listener, app).await.expect("server");
         });
-        (format!("http://127.0.0.1:{port}"), task)
+        (format!("http://127.0.0.1:{port}"), task, requests)
     }
 }

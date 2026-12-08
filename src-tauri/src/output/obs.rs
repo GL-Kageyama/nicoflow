@@ -1,4 +1,3 @@
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -19,113 +18,8 @@ use super::{EnsureResult, Output, OutputError};
 
 const BROWSER_SOURCE_KIND: &str = "browser_source";
 const OBS_HOST: &str = "127.0.0.1";
+const OBS_WEBSOCKET_PORT: u16 = 4455;
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct ObsCredentials {
-    pub port: u16,
-    pub password: Option<String>,
-}
-
-impl std::fmt::Debug for ObsCredentials {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ObsCredentials")
-            .field("port", &self.port)
-            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
-            .finish()
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct WebsocketConfig {
-    #[serde(default)]
-    server_enabled: bool,
-    #[serde(default = "default_obs_port")]
-    server_port: u16,
-    server_password: Option<String>,
-    #[serde(default = "default_true")]
-    auth_required: bool,
-}
-
-fn default_obs_port() -> u16 {
-    4455
-}
-
-fn default_true() -> bool {
-    true
-}
-
-pub fn config_path() -> Option<PathBuf> {
-    #[cfg(target_os = "macos")]
-    {
-        std::env::var_os("HOME").map(|home| {
-            PathBuf::from(home).join(
-                "Library/Application Support/obs-studio/plugin_config/obs-websocket/config.json",
-            )
-        })
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::env::var_os("APPDATA").map(|appdata| {
-            PathBuf::from(appdata).join("obs-studio/plugin_config/obs-websocket/config.json")
-        })
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        std::env::var_os("HOME").map(|home| {
-            PathBuf::from(home).join(".config/obs-studio/plugin_config/obs-websocket/config.json")
-        })
-    }
-}
-
-pub fn detect_credentials() -> Result<ObsCredentials, OutputError> {
-    let path = config_path()
-        .ok_or_else(|| OutputError::Config("OBS websocket 設定の場所を特定できません".into()))?;
-    detect_credentials_from(&path)
-}
-
-pub fn detect_credentials_from(path: &Path) -> Result<ObsCredentials, OutputError> {
-    let bytes = std::fs::read(path).map_err(|error| {
-        OutputError::Config(format!(
-            "{} を読み込めません: {error}",
-            path.to_string_lossy()
-        ))
-    })?;
-    let raw: WebsocketConfig = serde_json::from_slice(&bytes).map_err(|error| {
-        OutputError::Config(format!(
-            "{} の JSON が不正です: {error}",
-            path.to_string_lossy()
-        ))
-    })?;
-    if !raw.server_enabled {
-        return Err(OutputError::Config(
-            "OBS の websocket サーバが無効です".into(),
-        ));
-    }
-    if raw.server_port == 0 {
-        return Err(OutputError::Config(
-            "OBS websocket のポートが不正です".into(),
-        ));
-    }
-    let password = if raw.auth_required {
-        let password = raw
-            .server_password
-            .filter(|password| !password.is_empty())
-            .ok_or_else(|| {
-                OutputError::Config(
-                    "OBS websocket の認証が有効ですが、パスワードがありません".into(),
-                )
-            })?;
-        Some(password)
-    } else {
-        None
-    };
-    Ok(ObsCredentials {
-        port: raw.server_port,
-        password,
-    })
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SceneItemLocation {
@@ -363,23 +257,20 @@ impl Output for ObsOutput {
 }
 
 pub struct ObwsTransport {
-    credentials: Option<ObsCredentials>,
+    port: u16,
     client: Mutex<Option<Client>>,
 }
 
 impl ObwsTransport {
-    pub fn new(port: u16, password: Option<String>) -> Self {
+    pub fn new(port: u16) -> Self {
         Self {
-            credentials: Some(ObsCredentials { port, password }),
+            port,
             client: Mutex::new(None),
         }
     }
 
     pub fn auto() -> Self {
-        Self {
-            credentials: None,
-            client: Mutex::new(None),
-        }
+        Self::new(OBS_WEBSOCKET_PORT)
     }
 }
 
@@ -393,14 +284,12 @@ impl ObsTransport for ObwsTransport {
             }
         }
         *guard = None;
-        let credentials = match self.credentials.clone() {
-            Some(credentials) => credentials,
-            None => detect_credentials()?,
-        };
         let client = Client::connect_with_config(obws::client::ConnectConfig {
             host: OBS_HOST,
-            port: credentials.port,
-            password: credentials.password,
+            port: self.port,
+            // The Studio security contract forbids reading or handling OBS passwords.
+            // Local OBS WebSocket authentication must therefore be disabled.
+            password: None::<&str>,
             event_subscriptions: Some(EventSubscription::NONE),
             broadcast_capacity: 16,
             connect_timeout: CONNECT_TIMEOUT,
@@ -697,10 +586,8 @@ fn top_scene_item_index(item_count: usize) -> Option<u32> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use parking_lot::Mutex as ParkingMutex;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
     use super::*;
+    use parking_lot::Mutex as ParkingMutex;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Operation {
@@ -977,81 +864,10 @@ mod tests {
         assert_eq!(top_scene_item_index(8), Some(7));
     }
 
-    fn temp_config(name: &str) -> PathBuf {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        std::env::temp_dir().join(format!("nicoflow-obs-{name}-{nonce}.json"))
-    }
-
     #[test]
-    fn detects_enabled_authenticated_websocket_config() {
-        let path = temp_config("valid");
-        std::fs::write(
-            &path,
-            br#"{"server_enabled":true,"server_port":4456,"server_password":"secret","auth_required":true}"#,
-        )
-        .expect("write");
-        let credentials = detect_credentials_from(&path).expect("detect");
-        assert_eq!(credentials.port, 4456);
-        assert_eq!(credentials.password.as_deref(), Some("secret"));
-        assert!(!format!("{credentials:?}").contains("secret"));
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn accepts_websocket_without_authentication() {
-        let path = temp_config("no-auth");
-        std::fs::write(
-            &path,
-            br#"{"server_enabled":true,"server_port":4455,"auth_required":false}"#,
-        )
-        .expect("write");
-        let credentials = detect_credentials_from(&path).expect("detect");
-        assert_eq!(credentials.port, 4455);
-        assert_eq!(credentials.password, None);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn rejects_disabled_websocket_config() {
-        let path = temp_config("disabled");
-        std::fs::write(
-            &path,
-            br#"{"server_enabled":false,"server_port":4455,"auth_required":false}"#,
-        )
-        .expect("write");
-        let error = detect_credentials_from(&path).expect_err("disabled");
-        assert!(error.to_string().contains("無効"));
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn rejects_authentication_without_password() {
-        let path = temp_config("missing-password");
-        std::fs::write(
-            &path,
-            br#"{"server_enabled":true,"server_port":4455,"server_password":"","auth_required":true}"#,
-        )
-        .expect("write");
-        let error = detect_credentials_from(&path).expect_err("missing password");
-        assert!(error.to_string().contains("パスワード"));
-        assert!(!error.to_string().contains("server_password"));
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn malformed_config_does_not_echo_the_file_body() {
-        let path = temp_config("malformed");
-        std::fs::write(
-            &path,
-            br#"{"server_password":"do-not-print","server_enabled":"#,
-        )
-        .expect("write");
-        let error = detect_credentials_from(&path).expect_err("malformed");
-        assert!(!error.to_string().contains("do-not-print"));
-        let _ = std::fs::remove_file(path);
+    fn automatic_transport_uses_the_passwordless_local_default() {
+        let transport = ObwsTransport::auto();
+        assert_eq!(transport.port, 4455);
     }
 
     #[tokio::test]

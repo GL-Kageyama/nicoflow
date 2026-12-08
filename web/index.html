@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>NicoFlow</title>
-    <link rel="stylesheet" href="./style.css">
+    <link rel="stylesheet" href="./style.css?v=3">
   </head>
   <body>
     <div class="app-shell">
@@ -44,6 +44,98 @@
             <button id="mock-demo-button" class="button quiet" type="button">デモ</button>
           </div>
           <div id="warning-banner" class="notice" hidden></div>
+        </section>
+
+        <section id="studio-section" class="studio-section" aria-labelledby="studio-heading">
+          <div class="studio-heading">
+            <div>
+              <h2 id="studio-heading">配信スタジオ</h2>
+              <p id="studio-summary">OBS の状態を確認しています。</p>
+            </div>
+            <label class="toggle-field studio-toggle">
+              <span>OBS Hidden Studio</span>
+              <input id="studio-enabled" type="checkbox" role="switch">
+            </label>
+          </div>
+
+          <div id="studio-disabled-note" class="notice studio-disabled-note">
+            OBS Hidden Studio は無効です。既存のコメント配信はそのまま利用できます。
+          </div>
+
+          <div id="studio-body" class="studio-body" hidden>
+            <div class="studio-status-grid">
+              <div class="studio-status">
+                <span class="studio-status-label">OBS</span>
+                <strong id="studio-obs-state">未起動</strong>
+                <span id="studio-obs-detail">シーン: -</span>
+              </div>
+              <div class="studio-status">
+                <span class="studio-status-label">配信</span>
+                <strong id="studio-stream-state">待機中</strong>
+                <span id="studio-stream-detail">00:00:00 / - kbps / drop 0</span>
+              </div>
+              <div class="studio-status">
+                <span class="studio-status-label">画像</span>
+                <strong id="studio-image-state">未設定</strong>
+                <span id="studio-image-detail">画像を選択してください</span>
+              </div>
+            </div>
+
+            <div class="studio-actions">
+              <button id="studio-prepare-button" class="button quiet" type="button">配信を準備</button>
+              <button id="studio-start-button" class="button primary" type="button">配信開始</button>
+              <button id="studio-stop-button" class="button quiet" type="button">配信終了</button>
+              <button id="studio-show-button" class="button quiet" type="button">OBS を表示</button>
+            </div>
+
+            <div id="studio-warning" class="notice" hidden></div>
+
+            <div class="studio-image-layout">
+              <div class="studio-image-main">
+                <div class="studio-image-toolbar">
+                  <label class="field studio-slot-field" for="studio-slot-select">
+                    <span>画像スロット</span>
+                    <select id="studio-slot-select">
+                      <option value="">スロットを選択</option>
+                    </select>
+                  </label>
+                  <button id="studio-add-slot-button" class="button quiet" type="button">スロットを追加</button>
+                </div>
+
+                <div id="studio-dropzone" class="studio-dropzone" tabindex="0" role="button">
+                  <img id="studio-image-preview" alt="" hidden>
+                  <div id="studio-image-placeholder" class="studio-image-placeholder">
+                    <strong>PNG / JPEG</strong>
+                    <span>ここへドロップ、またはクリックして選択</span>
+                  </div>
+                </div>
+                <input id="studio-file-input" class="sr-only" type="file" accept="image/png,image/jpeg" tabindex="-1">
+
+                <div class="studio-image-meta">
+                  <div>
+                    <strong id="studio-image-name">画像なし</strong>
+                    <span id="studio-image-dimensions">-</span>
+                  </div>
+                  <label class="field studio-fit-field" for="studio-fit">
+                    <span>フィット</span>
+                    <select id="studio-fit">
+                      <option value="contain">Contain</option>
+                      <option value="cover">Cover</option>
+                      <option value="stretch">Stretch</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div class="studio-history">
+                <div class="studio-history-heading">
+                  <strong>履歴</strong>
+                  <span>直近 5 世代</span>
+                </div>
+                <ol id="studio-history-list" class="studio-history-list"></ol>
+              </div>
+            </div>
+          </div>
         </section>
 
         <div class="workspace">
@@ -276,11 +368,16 @@
             <button id="obs-setup-button" class="button quiet" type="button" disabled>OBS に追加</button>
           </div>
           <div class="manual-url">
-            <label for="manual-overlay-url">手動設定用 URL</label>
-            <div class="inline-field">
-              <input id="manual-overlay-url" readonly>
-              <button id="copy-url-button" class="button quiet" type="button">コピー</button>
+            <div>
+              <strong>手動設定</strong>
+              <span id="manual-url-note">OBS のブラウザソースへ貼り付ける URL をコピーします。</span>
             </div>
+            <button
+              id="copy-url-button"
+              class="button quiet"
+              type="button"
+              aria-describedby="manual-url-note"
+            >OBS 用 URL をコピー</button>
           </div>
         </section>
       </main>
@@ -290,6 +387,46 @@
         <span id="save-state">設定は自動保存されます</span>
       </footer>
     </div>
+
+    <dialog
+      id="studio-slot-dialog"
+      class="update-dialog studio-slot-dialog"
+      aria-labelledby="studio-slot-dialog-title"
+    >
+      <form id="studio-slot-form" class="update-dialog-body">
+        <span class="update-kicker">画像スロット</span>
+        <h2 id="studio-slot-dialog-title">スロットを追加</h2>
+        <label class="field" for="studio-slot-mode">
+          <span>種類</span>
+          <select id="studio-slot-mode">
+            <option value="managed">NicoFlow 管理の画像ソース</option>
+            <option value="bound">既存の画像ソースを登録</option>
+          </select>
+        </label>
+        <label class="field" for="studio-slot-label">
+          <span>表示名</span>
+          <input id="studio-slot-label" maxlength="64" value="メイン画像" required>
+        </label>
+        <div id="studio-bind-fields" hidden>
+          <label class="field" for="studio-slot-source">
+            <span>OBS ソース名</span>
+            <input id="studio-slot-source" maxlength="180" autocomplete="off">
+          </label>
+          <label class="field" for="studio-slot-scene">
+            <span>シーン名</span>
+            <input id="studio-slot-scene" maxlength="180" autocomplete="off">
+          </label>
+          <label class="toggle-field">
+            <span>画像と配置の変更を許可する</span>
+            <input id="studio-slot-confirm" type="checkbox">
+          </label>
+        </div>
+        <div class="update-actions">
+          <button id="studio-slot-cancel" class="button quiet" type="button">キャンセル</button>
+          <button class="button primary" type="submit">追加</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog
       id="update-dialog"
@@ -320,6 +457,6 @@
     </dialog>
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./app.js?v=3"></script>
   </body>
 </html>

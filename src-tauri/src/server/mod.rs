@@ -22,7 +22,7 @@ use crate::state::{
     ServerStats,
 };
 
-use self::auth::{authorize, origin_allowed};
+use self::auth::{authorize, origin_allowed, preview_origin_allowed};
 
 const OVERLAY_MAIN: &str = include_str!("../../../overlay/main.js");
 const OVERLAY_LANE: &str = include_str!("../../../overlay/lane.js");
@@ -68,6 +68,7 @@ pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/overlay", get(overlay_index))
         .route("/overlay/", get(overlay_index))
+        .route("/preview", get(preview_index))
         .route("/overlay/{file}", get(overlay_asset))
         .route("/ws", get(ws_handler))
         .route("/{file}", get(overlay_root_asset))
@@ -110,6 +111,10 @@ async fn overlay_index(
     if !authorize(&state, query.token.as_deref()) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    asset_response(OVERLAY_INDEX, "text/html; charset=utf-8")
+}
+
+async fn preview_index() -> Response {
     asset_response(OVERLAY_INDEX, "text/html; charset=utf-8")
 }
 
@@ -256,13 +261,15 @@ async fn api_clear(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Re
 
 async fn ws_handler(
     ws: WebSocketUpgrade,
+    headers: HeaderMap,
     State(state): State<Arc<AppState>>,
     Query(query): Query<AuthQuery>,
 ) -> Response {
-    if !authorize(&state, query.token.as_deref()) {
+    let is_preview = query.preview.as_deref() == Some("1");
+    let preview_authorized = is_preview && preview_origin_allowed(&state, &headers);
+    if !authorize(&state, query.token.as_deref()) && !preview_authorized {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let is_preview = query.preview.as_deref() == Some("1");
     ws.on_upgrade(move |socket| websocket(socket, state, is_preview))
 }
 
@@ -399,6 +406,12 @@ mod tests {
             .to_str()
             .expect("header")
             .contains("no-store"));
+        let preview = reqwest::get(format!("{base}/preview"))
+            .await
+            .expect("preview");
+        assert_eq!(preview.status(), ClientStatus::OK);
+        let preview_body = preview.text().await.expect("preview body");
+        assert!(!preview_body.contains(&state.token()));
         for asset in [
             "main.js",
             "command.js",

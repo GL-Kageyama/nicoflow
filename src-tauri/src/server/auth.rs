@@ -34,9 +34,17 @@ pub fn origin_allowed(headers: &HeaderMap) -> bool {
         || origin.starts_with("http://localhost:")
 }
 
+pub fn preview_origin_allowed(state: &Arc<AppState>, headers: &HeaderMap) -> bool {
+    headers
+        .get("origin")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|origin| origin == format!("http://127.0.0.1:{}", state.port()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
 
     #[test]
     fn token_comparison_rejects_missing_and_different_values() {
@@ -54,5 +62,18 @@ mod tests {
         assert!(origin_allowed(&headers));
         headers.insert("origin", "https://evil.test".parse().expect("origin"));
         assert!(!origin_allowed(&headers));
+    }
+
+    #[test]
+    fn preview_websocket_requires_the_exact_local_origin() {
+        let state = AppState::new(Config::default(), 8787);
+        let mut headers = HeaderMap::new();
+        assert!(!preview_origin_allowed(&state, &headers));
+        headers.insert("origin", "http://127.0.0.1:8787".parse().expect("origin"));
+        assert!(preview_origin_allowed(&state, &headers));
+        headers.insert("origin", "http://127.0.0.1:8788".parse().expect("origin"));
+        assert!(!preview_origin_allowed(&state, &headers));
+        headers.insert("origin", "https://evil.test".parse().expect("origin"));
+        assert!(!preview_origin_allowed(&state, &headers));
     }
 }

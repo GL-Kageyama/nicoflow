@@ -1,15 +1,14 @@
-use std::collections::hash_map::RandomState;
+use std::collections::HashSet;
 use std::fs;
-use std::hash::{BuildHasher, Hasher};
+use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use thiserror::Error;
 
-pub const CURRENT_VERSION: u32 = 1;
+pub const CURRENT_VERSION: u32 = 2;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -49,6 +48,7 @@ pub struct Config {
     pub filter: FilterConfig,
     pub server: ServerConfig,
     pub obs: ObsConfig,
+    pub studio: StudioConfig,
     pub app: AppConfig,
 }
 
@@ -66,6 +66,7 @@ impl Default for Config {
             filter: FilterConfig::default(),
             server: ServerConfig::default(),
             obs: ObsConfig::default(),
+            studio: StudioConfig::default(),
             app: AppConfig::default(),
         }
     }
@@ -294,15 +295,11 @@ impl Default for FilterConfig {
 #[serde(default, rename_all = "camelCase")]
 pub struct ServerConfig {
     pub port: u16,
-    pub token: String,
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self {
-            port: 8787,
-            token: generate_token(),
-        }
+        Self { port: 8787 }
     }
 }
 
@@ -320,6 +317,98 @@ impl Default for ObsConfig {
             source_name: "NicoFlow".into(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StudioConfig {
+    pub enabled: bool,
+    pub launch_obs: bool,
+    pub hide_obs_when_ready: bool,
+    pub scene_collection: Option<String>,
+    pub scene_name: Option<String>,
+    pub retain_image_versions: u8,
+    pub image_slots: Vec<ImageSlotConfig>,
+}
+
+impl Default for StudioConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            launch_obs: true,
+            hide_obs_when_ready: true,
+            scene_collection: None,
+            scene_name: None,
+            retain_image_versions: 5,
+            image_slots: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ImageSlotConfig {
+    pub id: String,
+    pub label: String,
+    pub source_name: String,
+    pub scene_name: String,
+    pub mode: ImageSlotMode,
+    pub fit: ImageFit,
+    pub manage_transform: bool,
+    pub current_asset_id: Option<String>,
+    pub transform_snapshot: Option<ObsTransformSnapshot>,
+}
+
+impl Default for ImageSlotConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            source_name: String::new(),
+            scene_name: String::new(),
+            mode: ImageSlotMode::Managed,
+            fit: ImageFit::Contain,
+            manage_transform: true,
+            current_asset_id: None,
+            transform_snapshot: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageSlotMode {
+    #[default]
+    Managed,
+    Bound,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFit {
+    #[default]
+    Contain,
+    Cover,
+    Stretch,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ObsTransformSnapshot {
+    pub position_x: f32,
+    pub position_y: f32,
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub rotation: f32,
+    pub alignment: i32,
+    pub bounds_type: String,
+    pub bounds_alignment: i32,
+    pub bounds_width: Option<f32>,
+    pub bounds_height: Option<f32>,
+    pub crop_left: i32,
+    pub crop_right: i32,
+    pub crop_top: i32,
+    pub crop_bottom: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -346,18 +435,23 @@ pub fn path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("config.json"))
 }
 
-pub fn load() -> (Config, Vec<String>) {
-    load_from(&path())
+pub fn load() -> (Config, Vec<String>, bool) {
+    load_from_checked(&path())
 }
 
 pub fn load_from(path: &Path) -> (Config, Vec<String>) {
+    let (config, warnings, _) = load_from_checked(path);
+    (config, warnings)
+}
+
+fn load_from_checked(path: &Path) -> (Config, Vec<String>, bool) {
     if !path.exists() {
         let config = Config::default();
         let mut warnings = Vec::new();
         if let Err(error) = save_to(path, &config) {
             warnings.push(format!("既定設定を保存できませんでした: {error}"));
         }
-        return (config, warnings);
+        return (config, warnings, false);
     }
 
     let bytes = match fs::read(path) {
@@ -366,38 +460,64 @@ pub fn load_from(path: &Path) -> (Config, Vec<String>) {
             return (
                 Config::default(),
                 vec![format!("設定を読み込めませんでした: {error}")],
+                false,
             )
         }
     };
-    let raw = match serde_json::from_slice::<Value>(&bytes) {
+    let mut raw = match serde_json::from_slice::<Value>(&bytes) {
         Ok(raw) => raw,
         Err(error) => {
             backup(path);
             return (
                 Config::default(),
                 vec![format!("設定 JSON が壊れていたため初期化しました: {error}")],
+                false,
             );
         }
     };
-    let migrated = migrate(raw);
+    let removed_legacy_token = remove_legacy_token(&mut raw);
+    let raw_version = raw.get("version").and_then(Value::as_u64).unwrap_or(0);
+    if raw_version > u64::from(CURRENT_VERSION) {
+        let _ = backup_value(path, &raw);
+        return (
+            Config::default(),
+            vec![format!(
+                "未知の設定バージョン {raw_version} のため読み込みを拒否しました。設定ファイルは上書きしていません。"
+            )],
+            true,
+        );
+    }
+    let needs_migration = raw_version < u64::from(CURRENT_VERSION);
+    let migrated = migrate(raw.clone());
     let mut warnings = unknown_keys(&migrated);
     match serde_json::from_value::<Config>(migrated) {
         Ok(config) => {
             if let Err(errors) = validate(&config) {
-                backup(path);
+                let _ = backup_value(path, &raw);
                 let messages = errors
                     .into_iter()
                     .map(|error| format!("{}: {}", error.path, error.message))
                     .collect();
-                (Config::default(), messages)
+                (Config::default(), messages, false)
             } else {
-                (config, warnings)
+                if needs_migration || removed_legacy_token {
+                    let backup_path = path.with_extension(format!("v{raw_version}.bak"));
+                    if let Err(error) = write_json(&backup_path, &raw) {
+                        warnings.push(format!(
+                            "移行前の設定バックアップを作成できませんでした: {error}"
+                        ));
+                    }
+                    if let Err(error) = save_to(path, &config) {
+                        warnings.push(format!("移行後の設定を保存できませんでした: {error}"));
+                    }
+                }
+                (config, warnings, false)
             }
         }
         Err(error) => {
-            backup(path);
+            let _ = backup_value(path, &raw);
             warnings.push(format!("設定の型が不正なため初期化しました: {error}"));
-            (Config::default(), warnings)
+            (Config::default(), warnings, false)
         }
     }
 }
@@ -416,8 +536,17 @@ pub fn save_to(path: &Path, config: &Config) -> Result<(), ConfigError> {
     fs::create_dir_all(parent).map_err(ConfigError::Directory)?;
     let bytes = serde_json::to_vec_pretty(config).map_err(ConfigError::Json)?;
     let temporary = path.with_extension("json.tmp");
-    fs::write(&temporary, bytes).map_err(ConfigError::Io)?;
-    fs::rename(temporary, path).map_err(ConfigError::Io)
+    {
+        use std::io::Write;
+        let mut file = File::create(&temporary).map_err(ConfigError::Io)?;
+        file.write_all(&bytes).map_err(ConfigError::Io)?;
+        file.sync_all().map_err(ConfigError::Io)?;
+    }
+    fs::rename(&temporary, path).map_err(ConfigError::Io)?;
+    if let Ok(directory) = File::open(parent) {
+        let _ = directory.sync_all();
+    }
+    Ok(())
 }
 
 pub fn validate(config: &Config) -> Result<(), Vec<FieldError>> {
@@ -559,11 +688,59 @@ pub fn validate(config: &Config) -> Result<(), Vec<FieldError>> {
             "1024〜65535 で指定してください",
         ));
     }
-    if config.server.token.is_empty() {
-        errors.push(FieldError::new("server.token", "空にできません"));
-    }
     if config.obs.source_name.trim().is_empty() {
         errors.push(FieldError::new("obs.sourceName", "空にできません"));
+    }
+    if !(1..=20).contains(&config.studio.retain_image_versions) {
+        errors.push(FieldError::new(
+            "studio.retainImageVersions",
+            "1〜20 の範囲で指定してください",
+        ));
+    }
+    if config.studio.image_slots.len() > 16 {
+        errors.push(FieldError::new(
+            "studio.imageSlots",
+            "16 件以下にしてください",
+        ));
+    }
+    let mut slot_ids = HashSet::new();
+    let mut source_names = HashSet::new();
+    for (index, slot) in config.studio.image_slots.iter().enumerate() {
+        let prefix = format!("studio.imageSlots[{index}]");
+        if slot.id.is_empty()
+            || slot.id.len() > 64
+            || !slot
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        {
+            errors.push(FieldError::new(
+                format!("{prefix}.id"),
+                "英数字・ハイフン・アンダースコアの 1〜64 文字にしてください",
+            ));
+        } else if !slot_ids.insert(slot.id.clone()) {
+            errors.push(FieldError::new(
+                format!("{prefix}.id"),
+                "スロット ID が重複しています",
+            ));
+        }
+        if slot.source_name.trim().is_empty() {
+            errors.push(FieldError::new(
+                format!("{prefix}.sourceName"),
+                "空にできません",
+            ));
+        } else if !source_names.insert(slot.source_name.clone()) {
+            errors.push(FieldError::new(
+                format!("{prefix}.sourceName"),
+                "OBS ソース名が重複しています",
+            ));
+        }
+        if slot.scene_name.trim().is_empty() {
+            errors.push(FieldError::new(
+                format!("{prefix}.sceneName"),
+                "空にできません",
+            ));
+        }
     }
 
     if errors.is_empty() {
@@ -595,7 +772,16 @@ pub fn migrate(raw: Value) -> Value {
             object.insert("version".into(), json!(CURRENT_VERSION));
         }
     }
+    remove_legacy_token(&mut value);
     value
+}
+
+fn remove_legacy_token(value: &mut Value) -> bool {
+    value
+        .get_mut("server")
+        .and_then(Value::as_object_mut)
+        .and_then(|server| server.remove("token"))
+        .is_some()
 }
 
 fn apply_merge_patch(target: &mut Value, patch: &Value) {
@@ -631,6 +817,7 @@ fn known_top_level() -> &'static [&'static str] {
         "filter",
         "server",
         "obs",
+        "studio",
         "app",
     ]
 }
@@ -649,6 +836,16 @@ fn unknown_keys(value: &Value) -> Vec<String> {
 fn backup(path: &Path) {
     let backup = path.with_extension("json.bak");
     let _ = fs::copy(path, backup);
+}
+
+fn backup_value(path: &Path, value: &Value) -> std::io::Result<()> {
+    let backup = path.with_extension("json.bak");
+    write_json(&backup, value)
+}
+
+fn write_json(path: &Path, value: &Value) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
+    fs::write(path, bytes)
 }
 
 fn range_u64(errors: &mut Vec<FieldError>, path: &str, value: u64, minimum: u64, maximum: u64) {
@@ -684,23 +881,6 @@ fn is_hex_color(value: &str) -> bool {
         && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn generate_token() -> String {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or_default();
-    let mut output = String::with_capacity(64);
-    for index in 0..4 {
-        let state = RandomState::new();
-        let mut hasher = state.build_hasher();
-        hasher.write_u128(now);
-        hasher.write_u32(std::process::id());
-        hasher.write_usize(index);
-        output.push_str(&format!("{:016x}", hasher.finish()));
-    }
-    output
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -717,13 +897,12 @@ mod tests {
     #[test]
     fn defaults_match_design_values() {
         let config = Config::default();
-        assert_eq!(config.version, 1);
+        assert_eq!(config.version, CURRENT_VERSION);
         assert_eq!(config.overlay.duration_ms, 6000);
         assert_eq!(config.overlay.base_size_ratio, 0.042);
         assert_eq!(config.overlay.spawn_per_second, 12.0);
         assert_eq!(config.overlay.overflow_policy, OverflowPolicy::DropOldest);
         assert_eq!(config.server.port, 8787);
-        assert_eq!(config.server.token.len(), 64);
         assert!(!config.app.launch_at_login);
     }
 
@@ -765,7 +944,7 @@ mod tests {
     #[test]
     fn version_zero_is_migrated() {
         let migrated = migrate(json!({"version": 0, "overlay": {}}));
-        assert_eq!(migrated["version"], 1);
+        assert_eq!(migrated["version"], CURRENT_VERSION);
     }
 
     #[test]
@@ -773,7 +952,7 @@ mod tests {
         let path = temp_path("unknown");
         fs::write(&path, br#"{"version":1,"foo":1}"#).expect("write");
         let (config, warnings) = load_from(&path);
-        assert_eq!(config.version, 1);
+        assert_eq!(config.version, CURRENT_VERSION);
         assert!(warnings[0].contains("foo"));
         let _ = fs::remove_file(path);
     }
@@ -788,7 +967,6 @@ mod tests {
         .expect("patch");
         assert_eq!(changed.overlay.duration_ms, 9000);
         assert_eq!(changed.overlay.opacity, 0.5);
-        assert_eq!(changed.server.token, config.server.token);
     }
 
     #[test]
@@ -796,5 +974,145 @@ mod tests {
         let errors = merge_patch(&Config::default(), &json!({"overlay":{"durationMs":1000}}))
             .expect_err("range error");
         assert_eq!(errors[0].path, "overlay.durationMs");
+    }
+
+    #[test]
+    fn v1_is_migrated_without_losing_existing_values() {
+        let path = temp_path("migration");
+        fs::write(
+            &path,
+            br#"{"version":1,"overlay":{"durationMs":9000},"obs":{"autoSetup":false,"sourceName":"Existing"},"server":{"port":8787,"token":"legacy-value"}}"#,
+        )
+        .expect("write");
+        let (config, warnings) = load_from(&path);
+        assert!(warnings.is_empty());
+        assert_eq!(config.version, 2);
+        assert_eq!(config.overlay.duration_ms, 9000);
+        assert_eq!(config.obs.source_name, "Existing");
+        assert!(!config.studio.enabled);
+        let persisted: Value =
+            serde_json::from_slice(&fs::read(&path).expect("read migrated")).expect("json");
+        assert_eq!(persisted["version"], 2);
+        assert_eq!(persisted["studio"]["enabled"], false);
+        assert!(persisted["server"].get("token").is_none());
+        assert!(path.with_extension("v1.bak").exists());
+        let backup: Value =
+            serde_json::from_slice(&fs::read(path.with_extension("v1.bak")).expect("read backup"))
+                .expect("backup json");
+        assert!(backup["server"].get("token").is_none());
+        let _ = fs::remove_file(path.with_extension("v1.bak"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn v2_legacy_overlay_token_is_removed_and_not_backed_up() {
+        let path = temp_path("legacy-token");
+        fs::write(
+            &path,
+            br#"{"version":2,"overlay":{"durationMs":7000},"server":{"port":8787,"token":"legacy-value"}}"#,
+        )
+        .expect("write");
+        let (config, warnings) = load_from(&path);
+        assert!(warnings.is_empty());
+        assert_eq!(config.overlay.duration_ms, 7000);
+        let persisted: Value =
+            serde_json::from_slice(&fs::read(&path).expect("read sanitized")).expect("json");
+        assert!(persisted["server"].get("token").is_none());
+        let backup_path = path.with_extension("v2.bak");
+        let backup: Value =
+            serde_json::from_slice(&fs::read(&backup_path).expect("read backup")).expect("json");
+        assert!(backup["server"].get("token").is_none());
+        let _ = fs::remove_file(backup_path);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn future_version_is_rejected_without_overwriting() {
+        let path = temp_path("future");
+        let original = br#"{"version":99,"overlay":{"durationMs":9000}}"#;
+        fs::write(&path, original).expect("write");
+        let (config, warnings, read_only) = load_from_checked(&path);
+        assert_eq!(config.version, CURRENT_VERSION);
+        assert!(warnings[0].contains("未知の設定バージョン"));
+        assert!(read_only);
+        assert_eq!(fs::read(&path).expect("read"), original);
+        assert!(path.with_extension("json.bak").exists());
+        let _ = fs::remove_file(path.with_extension("json.bak"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn studio_settings_are_validated() {
+        let mut config = Config::default();
+        config.studio.retain_image_versions = 0;
+        config.studio.image_slots = vec![
+            ImageSlotConfig {
+                id: "../unsafe".into(),
+                source_name: "one".into(),
+                scene_name: "scene".into(),
+                ..ImageSlotConfig::default()
+            },
+            ImageSlotConfig {
+                id: "duplicate".into(),
+                source_name: "two".into(),
+                scene_name: "scene".into(),
+                ..ImageSlotConfig::default()
+            },
+            ImageSlotConfig {
+                id: "duplicate".into(),
+                source_name: "three".into(),
+                scene_name: "scene".into(),
+                ..ImageSlotConfig::default()
+            },
+        ];
+        let errors = validate(&config).expect_err("invalid studio config");
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "studio.retainImageVersions"));
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "studio.imageSlots[0].id"));
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "studio.imageSlots[2].id"));
+    }
+
+    #[test]
+    fn studio_rejects_duplicate_obs_source_names() {
+        let mut config = Config::default();
+        config.studio.image_slots = vec![
+            ImageSlotConfig {
+                id: "slot-1".into(),
+                source_name: "NicoFlow Image - Main".into(),
+                scene_name: "scene".into(),
+                ..ImageSlotConfig::default()
+            },
+            ImageSlotConfig {
+                id: "slot-2".into(),
+                source_name: "NicoFlow Image - Main".into(),
+                scene_name: "another-scene".into(),
+                ..ImageSlotConfig::default()
+            },
+        ];
+
+        let errors = validate(&config).expect_err("duplicate source must be rejected");
+        assert!(errors.iter().any(|error| {
+            error.path == "studio.imageSlots[1].sourceName" && error.message.contains("重複")
+        }));
+    }
+
+    #[test]
+    fn studio_retention_accepts_one_through_twenty() {
+        for retain in 1..=20 {
+            let mut config = Config::default();
+            config.studio.retain_image_versions = retain;
+            validate(&config).expect("valid retention");
+        }
+        let mut config = Config::default();
+        config.studio.retain_image_versions = 21;
+        let errors = validate(&config).expect_err("retention above limit");
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "studio.retainImageVersions"));
     }
 }

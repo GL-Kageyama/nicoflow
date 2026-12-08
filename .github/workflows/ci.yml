@@ -52,11 +52,11 @@ jobs:
         run: cargo test
         working-directory: src-tauri
 
-      - name: Run overlay tests
-        run: node --test overlay/
+      - name: Run frontend tests
+        run: node --test overlay/ scripts/ web/
 
-      - name: Run release helper tests
-        run: node --test scripts/
+      - name: Verify documentation links and secret sentinels
+        run: node scripts/verify-docs.mjs
 
       - name: Check JavaScript syntax
         shell: bash
@@ -64,6 +64,34 @@ jobs:
           for file in overlay/*.js web/*.js scripts/*.mjs; do
             node --check "$file"
           done
+
+  verify-windows:
+    name: Verify Windows
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Lint Windows Rust
+        run: cargo clippy --all-targets -- -D warnings
+        working-directory: src-tauri
+
+      - name: Run Windows Rust tests
+        run: cargo test
+        working-directory: src-tauri
 
   build:
     name: Build ${{ matrix.platform }}

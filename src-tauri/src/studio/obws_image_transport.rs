@@ -1,0 +1,871 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use obws::client::DangerousConnectConfig;
+use obws::common::{Alignment, BoundsType};
+use obws::events::Event;
+use obws::requests::inputs::{Create, InputId, SetSettings};
+use obws::requests::scene_items::{
+    Bounds, CreateSceneItem, Crop, Position, Scale, SceneItemTransform, SetTransform,
+};
+use obws::requests::scenes::SceneId;
+use obws::requests::sources::SourceId;
+use obws::requests::EventSubscription;
+use obws::Client;
+use serde_json::{json, Value};
+use tokio::sync::{broadcast, mpsc, Mutex};
+
+use super::error::StudioError;
+use super::obs_image_transport::ObsImageTransport;
+use super::types::{
+    CanvasSize, ObsCapabilities, ObsEvent, ObsEventKind, ObsTransform, SceneItemRef, StreamStatus,
+};
+
+const OBS_HOST: &str = "127.0.0.1";
+const OBS_WEBSOCKET_PORT: u16 = 4455;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub struct ObwsImageTransport {
+    client: Mutex<Option<Arc<Client>>>,
+    event_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    events: broadcast::Sender<ObsEvent>,
+}
+
+impl Default for ObwsImageTransport {
+    fn default() -> Self {
+        let (events, _) = broadcast::channel(256);
+        Self {
+            client: Mutex::new(None),
+            event_task: Mutex::new(None),
+            events,
+        }
+    }
+}
+
+impl ObwsImageTransport {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    async fn client(&self) -> Result<Arc<Client>, StudioError> {
+        self.client
+            .lock()
+            .await
+            .clone()
+            .ok_or(StudioError::ObsDisconnected)
+    }
+
+    async fn reset_connection(&self) {
+        self.client.lock().await.take();
+        if let Some(task) = self.event_task.lock().await.take() {
+            task.abort();
+        }
+    }
+}
+
+#[async_trait]
+impl ObsImageTransport for ObwsImageTransport {
+    async fn connect(&self, connection_epoch: u64) -> Result<ObsCapabilities, StudioError> {
+        self.connect_endpoint(OBS_HOST, OBS_WEBSOCKET_PORT, connection_epoch)
+            .await
+    }
+
+    async fn disconnect(&self) {
+        self.reset_connection().await;
+    }
+
+    async fn subscribe(&self, sender: mpsc::Sender<ObsEvent>) -> Result<(), StudioError> {
+        let mut events = self.events.subscribe();
+        tokio::spawn(async move {
+            while let Ok(event) = events.recv().await {
+                if sender.send(event).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(())
+    }
+
+    async fn current_scene(&self) -> Result<String, StudioError> {
+        let client = self.client().await?;
+        let scene = client
+            .scenes()
+            .current_program_scene()
+            .await
+            .map_err(protocol_error)?;
+        if scene.id.name.is_empty() {
+            return Err(StudioError::Protocol("empty scene name".into()));
+        }
+        Ok(scene.id.name)
+    }
+
+    async fn canvas_size(&self, _scene: &str) -> Result<CanvasSize, StudioError> {
+        let client = self.client().await?;
+        let video = client
+            .config()
+            .video_settings()
+            .await
+            .map_err(protocol_error)?;
+        Ok(CanvasSize {
+            width: video.base_width,
+            height: video.base_height,
+        })
+    }
+
+    async fn input_kind(&self, input_name: &str) -> Result<Option<String>, StudioError> {
+        let client = self.client().await?;
+        let inputs = client.inputs().list(None).await.map_err(protocol_error)?;
+        Ok(inputs
+            .into_iter()
+            .find(|input| input.id.name == input_name)
+            .map(|input| input.unversioned_kind))
+    }
+
+    async fn input_settings(&self, input_name: &str) -> Result<Value, StudioError> {
+        let client = self.client().await?;
+        client
+            .inputs()
+            .settings::<Value>(InputId::Name(input_name))
+            .await
+            .map(|response| response.settings)
+            .map_err(protocol_error)
+    }
+
+    async fn image_file(&self, input_name: &str) -> Result<PathBuf, StudioError> {
+        self.input_settings(input_name)
+            .await?
+            .get("file")
+            .and_then(Value::as_str)
+            .map(PathBuf::from)
+            .ok_or_else(|| StudioError::SourceKindMismatch(input_name.into()))
+    }
+
+    async fn set_image_file(&self, input_name: &str, path: &Path) -> Result<(), StudioError> {
+        let client = self.client().await?;
+        let path = path
+            .to_str()
+            .ok_or_else(|| StudioError::InvalidInput("image path is not UTF-8".into()))?;
+        client
+            .inputs()
+            .set_settings(SetSettings {
+                input: InputId::Name(input_name),
+                settings: &json!({"file": path}),
+                overlay: Some(true),
+            })
+            .await
+            .map_err(|error| StudioError::ImageApplyFailed(error.to_string()))
+    }
+
+    async fn create_image_input(
+        &self,
+        scene: &str,
+        input_name: &str,
+        path: &Path,
+    ) -> Result<(), StudioError> {
+        let client = self.client().await?;
+        let file = path
+            .to_str()
+            .ok_or_else(|| StudioError::InvalidInput("image path is not UTF-8".into()))?;
+        client
+            .inputs()
+            .create(Create {
+                scene: SceneId::Name(scene),
+                input: input_name,
+                kind: "image_source",
+                settings: Some(json!({"file": file})),
+                enabled: Some(true),
+            })
+            .await
+            .map(|_| ())
+            .map_err(protocol_error)
+    }
+
+    async fn remove_input(&self, input_name: &str) -> Result<(), StudioError> {
+        let client = self.client().await?;
+        client
+            .inputs()
+            .remove(InputId::Name(input_name))
+            .await
+            .map_err(protocol_error)
+    }
+
+    async fn scene_item(
+        &self,
+        scene: &str,
+        source: &str,
+    ) -> Result<Option<SceneItemRef>, StudioError> {
+        let client = self.client().await?;
+        let items = client
+            .scene_items()
+            .list(SceneId::Name(scene))
+            .await
+            .map_err(protocol_error)?;
+        let Some(item) = items.into_iter().find(|item| item.source_name == source) else {
+            return Ok(None);
+        };
+        let enabled = client
+            .scene_items()
+            .enabled(SceneId::Name(scene), item.id)
+            .await
+            .map_err(protocol_error)?;
+        Ok(Some(SceneItemRef {
+            item_id: item.id,
+            enabled,
+        }))
+    }
+
+    async fn ensure_scene_item(
+        &self,
+        scene: &str,
+        source: &str,
+    ) -> Result<SceneItemRef, StudioError> {
+        if let Some(item) = self.scene_item(scene, source).await? {
+            return Ok(item);
+        }
+        let client = self.client().await?;
+        let item_id = client
+            .scene_items()
+            .create(CreateSceneItem {
+                scene: SceneId::Name(scene),
+                source: SourceId::Name(source),
+                enabled: Some(true),
+            })
+            .await
+            .map_err(protocol_error)?;
+        Ok(SceneItemRef {
+            item_id,
+            enabled: true,
+        })
+    }
+
+    async fn transform(&self, scene: &str, item_id: i64) -> Result<ObsTransform, StudioError> {
+        let client = self.client().await?;
+        let transform = client
+            .scene_items()
+            .transform(SceneId::Name(scene), item_id)
+            .await
+            .map_err(protocol_error)?;
+        Ok(ObsTransform {
+            position_x: transform.position_x,
+            position_y: transform.position_y,
+            scale_x: transform.scale_x,
+            scale_y: transform.scale_y,
+            rotation: transform.rotation,
+            alignment: u8::from(transform.alignment).into(),
+            bounds_type: bounds_type_name(transform.bounds_type).into(),
+            bounds_alignment: u8::from(transform.bounds_alignment).into(),
+            bounds_width: Some(transform.bounds_width),
+            bounds_height: Some(transform.bounds_height),
+            crop_left: transform.crop_left as i32,
+            crop_right: transform.crop_right as i32,
+            crop_top: transform.crop_top as i32,
+            crop_bottom: transform.crop_bottom as i32,
+            source_width: transform.source_width,
+            source_height: transform.source_height,
+        })
+    }
+
+    async fn set_transform(
+        &self,
+        scene: &str,
+        item_id: i64,
+        transform: &ObsTransform,
+    ) -> Result<(), StudioError> {
+        let client = self.client().await?;
+        client
+            .scene_items()
+            .set_transform(SetTransform {
+                scene: SceneId::Name(scene),
+                item_id,
+                transform: scene_item_transform(transform),
+            })
+            .await
+            .map_err(protocol_error)
+    }
+
+    async fn stream_status(&self) -> Result<StreamStatus, StudioError> {
+        let client = self.client().await?;
+        let status = client.streaming().status().await.map_err(protocol_error)?;
+        let duration_ms = status.duration.whole_milliseconds().max(0) as u64;
+        let kbps = status.bytes.saturating_mul(8).checked_div(duration_ms);
+        Ok(StreamStatus {
+            active: status.active,
+            reconnecting: status.reconnecting,
+            duration_ms,
+            kbps,
+            dropped_frames: u64::from(status.skipped_frames),
+            total_frames: u64::from(status.total_frames),
+        })
+    }
+
+    async fn start_stream(&self) -> Result<(), StudioError> {
+        let client = self.client().await?;
+        client
+            .streaming()
+            .start()
+            .await
+            .map_err(|error| StudioError::StreamStartFailed(error.to_string()))
+    }
+
+    async fn stop_stream(&self) -> Result<(), StudioError> {
+        let client = self.client().await?;
+        client
+            .streaming()
+            .stop()
+            .await
+            .map_err(|error| StudioError::StreamStopFailed(error.to_string()))
+    }
+}
+
+impl ObwsImageTransport {
+    async fn connect_endpoint(
+        &self,
+        host: &str,
+        port: u16,
+        connection_epoch: u64,
+    ) -> Result<ObsCapabilities, StudioError> {
+        self.reset_connection().await;
+        let client = Client::connect_with_config(obws::client::ConnectConfig {
+            host,
+            port,
+            password: None::<&str>,
+            event_subscriptions: Some(EventSubscription::ALL),
+            broadcast_capacity: 256,
+            connect_timeout: CONNECT_TIMEOUT,
+            // obws 0.14 defaults to OBS 30.2, but this product supports OBS 28+.
+            // Validate the negotiated versions below instead of accepting the crate default.
+            dangerous: Some(DangerousConnectConfig {
+                skip_studio_version_check: true,
+                skip_websocket_version_check: true,
+            }),
+        })
+        .await
+        .map_err(|error| {
+            if error_chain_contains(&error, "auth") {
+                StudioError::ObsAuthFailed
+            } else {
+                StudioError::ObsDisconnected
+            }
+        })?;
+        let version = client
+            .general()
+            .version()
+            .await
+            .map_err(|error| StudioError::Protocol(error.to_string()))?;
+        let obs_version = version.obs_version.to_string();
+        if !obs_version_supported(&obs_version) {
+            return Err(StudioError::ObsVersionUnsupported);
+        }
+        if !obs_websocket_version_supported(&version.obs_web_socket_version.to_string()) {
+            return Err(StudioError::ObsVersionUnsupported);
+        }
+        let events = client
+            .events()
+            .map_err(|error| StudioError::Protocol(error.to_string()))?;
+        let event_sender = self.events.clone();
+        let event_task = tokio::spawn(async move {
+            tokio::pin!(events);
+            while let Some(event) = events.next().await {
+                if let Some(event) = map_event(event, connection_epoch) {
+                    let _ = event_sender.send(event);
+                }
+            }
+            tracing::debug!(connection_epoch, "OBS WebSocket event stream ended");
+            let _ = event_sender.send(ObsEvent::new(connection_epoch, ObsEventKind::Disconnected));
+        });
+        *self.event_task.lock().await = Some(event_task);
+        *self.client.lock().await = Some(Arc::new(client));
+        Ok(ObsCapabilities {
+            obs_version,
+            web_socket_version: version.obs_web_socket_version.to_string(),
+            rpc_version: version.rpc_version,
+        })
+    }
+}
+
+fn map_event(event: Event, connection_epoch: u64) -> Option<ObsEvent> {
+    let event = match event {
+        Event::StreamStateChanged { active, state } => ObsEventKind::StreamState {
+            active,
+            reconnecting: matches!(
+                state,
+                obws::events::OutputState::Reconnecting | obws::events::OutputState::Reconnected
+            ),
+            state: format!("{state:?}").to_ascii_lowercase(),
+        },
+        Event::CurrentProgramSceneChanged { id } => ObsEventKind::CurrentScene { scene: id.name },
+        Event::InputCreated { id, .. } => ObsEventKind::InputChanged {
+            input_name: id.name,
+            kind: Some("image_source".into()),
+            file: None,
+        },
+        Event::InputRemoved { id } => ObsEventKind::InputRemoved {
+            input_name: id.name,
+        },
+        Event::InputSettingsChanged { id, settings } => ObsEventKind::InputChanged {
+            input_name: id.name,
+            kind: None,
+            file: settings
+                .get("file")
+                .and_then(Value::as_str)
+                .map(PathBuf::from),
+        },
+        Event::ExitStarted => ObsEventKind::ExitStarted,
+        Event::ServerStopping => ObsEventKind::Disconnected,
+        _ => return None,
+    };
+    Some(ObsEvent::new(connection_epoch, event))
+}
+
+fn protocol_error(error: obws::error::Error) -> StudioError {
+    if matches!(error, obws::error::Error::Disconnected) {
+        StudioError::ObsDisconnected
+    } else {
+        StudioError::Protocol(error.to_string())
+    }
+}
+
+fn error_chain_contains(error: &dyn std::error::Error, needle: &str) -> bool {
+    let mut current = Some(error);
+    while let Some(source) = current {
+        if source.to_string().to_ascii_lowercase().contains(needle) {
+            return true;
+        }
+        current = source.source();
+    }
+    false
+}
+
+fn bounds_type_name(value: BoundsType) -> &'static str {
+    match value {
+        BoundsType::None => "OBS_BOUNDS_NONE",
+        BoundsType::Stretch => "OBS_BOUNDS_STRETCH",
+        BoundsType::ScaleInner => "OBS_BOUNDS_SCALE_INNER",
+        BoundsType::ScaleOuter => "OBS_BOUNDS_SCALE_OUTER",
+        BoundsType::ScaleToWidth => "OBS_BOUNDS_SCALE_TO_WIDTH",
+        BoundsType::ScaleToHeight => "OBS_BOUNDS_SCALE_TO_HEIGHT",
+        BoundsType::MaxOnly => "OBS_BOUNDS_MAX_ONLY",
+        _ => "OBS_BOUNDS_UNKNOWN",
+    }
+}
+
+fn bounds_type_from_name(value: &str) -> BoundsType {
+    match value {
+        "OBS_BOUNDS_STRETCH" => BoundsType::Stretch,
+        "OBS_BOUNDS_SCALE_INNER" => BoundsType::ScaleInner,
+        "OBS_BOUNDS_SCALE_OUTER" => BoundsType::ScaleOuter,
+        "OBS_BOUNDS_SCALE_TO_WIDTH" => BoundsType::ScaleToWidth,
+        "OBS_BOUNDS_SCALE_TO_HEIGHT" => BoundsType::ScaleToHeight,
+        "OBS_BOUNDS_MAX_ONLY" => BoundsType::MaxOnly,
+        _ => BoundsType::None,
+    }
+}
+
+fn alignment_from_value(value: i32) -> Alignment {
+    u8::try_from(value)
+        .ok()
+        .and_then(|value| Alignment::try_from(value).ok())
+        .unwrap_or(Alignment::CENTER)
+}
+
+fn scene_item_transform(transform: &ObsTransform) -> SceneItemTransform {
+    let bounds_type = bounds_type_from_name(&transform.bounds_type);
+    let bounds_alignment = alignment_from_value(transform.bounds_alignment);
+    let dimensions_allowed = bounds_type != BoundsType::None;
+    SceneItemTransform {
+        position: Some(Position {
+            x: Some(transform.position_x),
+            y: Some(transform.position_y),
+        }),
+        rotation: Some(transform.rotation),
+        scale: Some(Scale {
+            x: Some(transform.scale_x),
+            y: Some(transform.scale_y),
+        }),
+        alignment: Some(alignment_from_value(transform.alignment)),
+        bounds: Some(Bounds {
+            r#type: Some(bounds_type),
+            alignment: Some(bounds_alignment),
+            // OBS rejects bounds dimensions when boundsType is none.
+            width: dimensions_allowed
+                .then_some(transform.bounds_width)
+                .flatten(),
+            height: dimensions_allowed
+                .then_some(transform.bounds_height)
+                .flatten(),
+        }),
+        crop: Some(Crop {
+            left: Some(transform.crop_left.max(0) as u32),
+            right: Some(transform.crop_right.max(0) as u32),
+            top: Some(transform.crop_top.max(0) as u32),
+            bottom: Some(transform.crop_bottom.max(0) as u32),
+        }),
+    }
+}
+
+fn obs_version_supported(version: &str) -> bool {
+    let major = version
+        .split('.')
+        .next()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(0);
+    major >= 28
+}
+
+fn obs_websocket_version_supported(version: &str) -> bool {
+    let major = version
+        .split('.')
+        .next()
+        .and_then(|value| value.parse::<u32>().ok())
+        .unwrap_or(0);
+    major >= 5
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::extract::ws::{close_code, CloseFrame, Message, WebSocket, WebSocketUpgrade};
+    use axum::extract::State;
+    use axum::response::Response;
+    use axum::routing::any;
+    use axum::Router;
+    use tokio::task::JoinHandle;
+
+    use super::*;
+
+    #[derive(Clone, Copy)]
+    enum FakeBehavior {
+        Compatible { obs_version: &'static str },
+        AuthenticationFailure,
+        Silent,
+    }
+
+    #[derive(Clone)]
+    struct FakeState {
+        behavior: FakeBehavior,
+        close: Arc<tokio::sync::Notify>,
+    }
+
+    struct FakeObsServer {
+        port: u16,
+        close: Arc<tokio::sync::Notify>,
+        task: JoinHandle<()>,
+    }
+
+    impl FakeObsServer {
+        async fn start(behavior: FakeBehavior) -> Self {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("bind fake OBS");
+            let port = listener.local_addr().expect("fake OBS address").port();
+            let close = Arc::new(tokio::sync::Notify::new());
+            let app = Router::new()
+                .route("/", any(fake_obs_socket))
+                .with_state(FakeState {
+                    behavior,
+                    close: close.clone(),
+                });
+            let task = tokio::spawn(async move {
+                axum::serve(listener, app).await.expect("serve fake OBS");
+            });
+            Self { port, close, task }
+        }
+    }
+
+    impl Drop for FakeObsServer {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    async fn fake_obs_socket(
+        websocket: WebSocketUpgrade,
+        State(state): State<FakeState>,
+    ) -> Response {
+        websocket.on_upgrade(move |socket| fake_obs_connection(socket, state))
+    }
+
+    async fn fake_obs_connection(mut socket: WebSocket, state: FakeState) {
+        let FakeState { behavior, close } = state;
+        if matches!(behavior, FakeBehavior::Silent) {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            return;
+        }
+
+        let authentication = matches!(behavior, FakeBehavior::AuthenticationFailure);
+        let hello = if authentication {
+            json!({
+                "op": 0,
+                "d": {
+                    "obsWebSocketVersion": "5.7.6",
+                    "rpcVersion": 1,
+                    "authentication": {
+                        "challenge": "test-challenge",
+                        "salt": "test-salt"
+                    }
+                }
+            })
+        } else {
+            json!({
+                "op": 0,
+                "d": {
+                    "obsWebSocketVersion": "5.7.6",
+                    "rpcVersion": 1
+                }
+            })
+        };
+        if send_json(&mut socket, hello).await.is_err() {
+            return;
+        }
+        let Some(Ok(Message::Text(_))) = socket.recv().await else {
+            return;
+        };
+        if authentication {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let _ = socket
+                .send(Message::Close(Some(CloseFrame {
+                    code: close_code::POLICY,
+                    reason: "authentication failed".into(),
+                })))
+                .await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            return;
+        }
+        if send_json(
+            &mut socket,
+            json!({"op": 2, "d": {"negotiatedRpcVersion": 1}}),
+        )
+        .await
+        .is_err()
+        {
+            return;
+        }
+
+        let FakeBehavior::Compatible { obs_version } = behavior else {
+            return;
+        };
+        loop {
+            let message = tokio::select! {
+                _ = close.notified() => return,
+                message = socket.recv() => message,
+            };
+            let Some(Ok(message)) = message else {
+                return;
+            };
+            let Message::Text(text) = message else {
+                continue;
+            };
+            let Ok(request) = serde_json::from_str::<Value>(text.as_str()) else {
+                continue;
+            };
+            if request.get("op").and_then(Value::as_u64) != Some(6) {
+                continue;
+            }
+            let request_id = request
+                .pointer("/d/requestId")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if request.pointer("/d/requestType").and_then(Value::as_str) == Some("GetVersion") {
+                let response = json!({
+                    "op": 7,
+                    "d": {
+                        "requestType": "GetVersion",
+                        "requestId": request_id,
+                        "requestStatus": {
+                            "result": true,
+                            "code": 100
+                        },
+                        "responseData": {
+                            "obsVersion": obs_version,
+                            "obsWebSocketVersion": "5.7.6",
+                            "rpcVersion": 1,
+                            "availableRequests": [],
+                            "supportedImageFormats": [],
+                            "platform": "macos",
+                            "platformDescription": "fake OBS"
+                        }
+                    }
+                });
+                if send_json(&mut socket, response).await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+
+    async fn send_json(socket: &mut WebSocket, value: Value) -> Result<(), axum::Error> {
+        socket.send(Message::Text(value.to_string().into())).await
+    }
+
+    #[test]
+    fn obs_28_is_the_minimum_supported_version() {
+        assert!(!obs_version_supported("27.2.4"));
+        assert!(obs_version_supported("28.0.0"));
+        assert!(obs_version_supported("33.0.3"));
+    }
+
+    #[test]
+    fn obs_websocket_5_is_required() {
+        assert!(!obs_websocket_version_supported("4.9.1"));
+        assert!(obs_websocket_version_supported("5.0.0"));
+        assert!(obs_websocket_version_supported("5.7.6"));
+    }
+
+    #[test]
+    fn transform_request_omits_dimensions_for_none_bounds() {
+        let transform = ObsTransform {
+            position_x: 100.0,
+            position_y: 200.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation: 0.0,
+            alignment: 0,
+            bounds_type: "OBS_BOUNDS_NONE".into(),
+            bounds_alignment: 0,
+            bounds_width: Some(640.0),
+            bounds_height: Some(360.0),
+            crop_left: 0,
+            crop_right: 0,
+            crop_top: 0,
+            crop_bottom: 0,
+            source_width: 1920.0,
+            source_height: 1080.0,
+        };
+        let value = serde_json::to_value(scene_item_transform(&transform)).expect("serialize");
+        assert_eq!(
+            value.get("boundsType").and_then(Value::as_str),
+            Some("OBS_BOUNDS_NONE")
+        );
+        assert!(value.get("boundsWidth").is_none());
+        assert!(value.get("boundsHeight").is_none());
+    }
+
+    #[test]
+    fn transform_request_restores_existing_bounds_and_alignment() {
+        let transform = ObsTransform {
+            position_x: 300.0,
+            position_y: 400.0,
+            scale_x: 1.25,
+            scale_y: 0.75,
+            rotation: 15.0,
+            alignment: i32::from(u8::from(Alignment::LEFT | Alignment::TOP)),
+            bounds_type: "OBS_BOUNDS_SCALE_INNER".into(),
+            bounds_alignment: i32::from(u8::from(Alignment::RIGHT | Alignment::BOTTOM)),
+            bounds_width: Some(1280.0),
+            bounds_height: Some(720.0),
+            crop_left: 1,
+            crop_right: 2,
+            crop_top: 3,
+            crop_bottom: 4,
+            source_width: 1920.0,
+            source_height: 1080.0,
+        };
+        let value = serde_json::to_value(scene_item_transform(&transform)).expect("serialize");
+        assert_eq!(
+            value.get("boundsType").and_then(Value::as_str),
+            Some("OBS_BOUNDS_SCALE_INNER")
+        );
+        assert_eq!(
+            value.get("boundsWidth").and_then(Value::as_f64),
+            Some(1280.0)
+        );
+        assert_eq!(
+            value.get("boundsHeight").and_then(Value::as_f64),
+            Some(720.0)
+        );
+        assert_eq!(value.get("alignment").and_then(Value::as_u64), Some(5));
+        assert_eq!(
+            value.get("boundsAlignment").and_then(Value::as_u64),
+            Some(10)
+        );
+    }
+
+    #[tokio::test]
+    async fn real_protocol_accepts_obs_28_handshake() {
+        let server = FakeObsServer::start(FakeBehavior::Compatible {
+            obs_version: "28.0.0",
+        })
+        .await;
+        let transport = ObwsImageTransport::new();
+
+        let capabilities = transport
+            .connect_endpoint("127.0.0.1", server.port, 1)
+            .await
+            .expect("OBS 28 handshake");
+
+        assert_eq!(capabilities.obs_version, "28.0.0");
+        assert_eq!(capabilities.web_socket_version, "5.7.6");
+        assert_eq!(capabilities.rpc_version, 1);
+    }
+
+    #[tokio::test]
+    async fn real_protocol_rejects_obs_27_after_handshake() {
+        let server = FakeObsServer::start(FakeBehavior::Compatible {
+            obs_version: "27.2.4",
+        })
+        .await;
+        let transport = ObwsImageTransport::new();
+
+        let error = transport
+            .connect_endpoint("127.0.0.1", server.port, 1)
+            .await
+            .expect_err("OBS 27 must be rejected");
+
+        assert!(matches!(error, StudioError::ObsVersionUnsupported));
+    }
+
+    #[tokio::test]
+    async fn real_protocol_authentication_failure_is_safe_and_classified() {
+        let server = FakeObsServer::start(FakeBehavior::AuthenticationFailure).await;
+        let transport = ObwsImageTransport::new();
+
+        let error = transport
+            .connect_endpoint("127.0.0.1", server.port, 1)
+            .await
+            .expect_err("authentication must fail");
+
+        assert!(matches!(error, StudioError::ObsAuthFailed));
+        assert!(!error.safe_message().contains("test-password"));
+    }
+
+    #[tokio::test]
+    async fn real_protocol_no_hello_maps_to_disconnected() {
+        let server = FakeObsServer::start(FakeBehavior::Silent).await;
+        let transport = ObwsImageTransport::new();
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(7),
+            transport.connect_endpoint("127.0.0.1", server.port, 1),
+        )
+        .await
+        .expect("handshake timeout should be bounded");
+
+        assert!(matches!(result, Err(StudioError::ObsDisconnected)));
+    }
+
+    #[tokio::test]
+    async fn real_protocol_abrupt_close_emits_disconnected_event() {
+        let server = FakeObsServer::start(FakeBehavior::Compatible {
+            obs_version: "28.0.0",
+        })
+        .await;
+        let transport = ObwsImageTransport::new();
+        let (sender, mut receiver) = mpsc::channel(8);
+        transport.subscribe(sender).await.expect("subscribe");
+        transport
+            .connect_endpoint("127.0.0.1", server.port, 7)
+            .await
+            .expect("connect");
+        server.close.notify_one();
+
+        let event = tokio::time::timeout(Duration::from_secs(4), receiver.recv())
+            .await
+            .expect("disconnect event timeout")
+            .expect("disconnect event");
+
+        assert_eq!(event.connection_epoch, 7);
+        assert!(matches!(event.event, ObsEventKind::Disconnected));
+    }
+}
