@@ -2,6 +2,7 @@ import { pinTextColor } from "./superchat.js";
 
 const ALLOWED_EMOJI_HOSTS = [
   "ggpht.com",
+  "gstatic.com",
   "googleusercontent.com",
   "ytimg.com",
   "youtube.com",
@@ -19,6 +20,39 @@ const NICO_COLORS = [
   "#c000ff",
   "#000000",
 ];
+
+const EMOJI_GRAPHEME =
+  /[\p{Emoji_Presentation}\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u;
+const segmenter =
+  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter("ja", { granularity: "grapheme" })
+    : null;
+
+export function isEmojiGrapheme(value) {
+  return EMOJI_GRAPHEME.test(value);
+}
+
+export function splitEmojiText(value) {
+  const chunks = [];
+  const append = (text, emoji) => {
+    if (!text) return;
+    const previous = chunks[chunks.length - 1];
+    if (previous?.emoji === emoji) {
+      previous.text += text;
+    } else {
+      chunks.push({ text, emoji });
+    }
+  };
+
+  if (!segmenter) {
+    append(value, false);
+    return chunks;
+  }
+  for (const { segment } of segmenter.segment(value)) {
+    append(segment, isEmojiGrapheme(segment));
+  }
+  return chunks;
+}
 
 export function safeEmojiUrl(value) {
   try {
@@ -63,14 +97,25 @@ export function applyStyleVars(config, root = document.documentElement) {
 function appendRuns(el, runs) {
   for (const run of runs ?? []) {
     if (run.type === "text" && run.text) {
-      el.appendChild(document.createTextNode(run.text));
+      for (const chunk of splitEmojiText(run.text)) {
+        if (chunk.emoji) {
+          const native = document.createElement("span");
+          native.className = "emoji-native";
+          native.textContent = chunk.text;
+          el.appendChild(native);
+        } else {
+          el.appendChild(document.createTextNode(chunk.text));
+        }
+      }
       continue;
     }
     const label = run.label || ":emoji:";
     const safeUrl = safeEmojiUrl(run.url);
     if (!safeUrl) {
       const fallback = document.createElement("span");
-      fallback.className = "emoji-fb";
+      fallback.className = isEmojiGrapheme(label)
+        ? "emoji-native"
+        : "emoji-fb";
       fallback.textContent = label;
       el.appendChild(fallback);
       continue;
@@ -83,7 +128,9 @@ function appendRuns(el, runs) {
     img.src = safeUrl;
     img.addEventListener("error", () => {
       const fallback = document.createElement("span");
-      fallback.className = "emoji-fb";
+      fallback.className = isEmojiGrapheme(label)
+        ? "emoji-native"
+        : "emoji-fb";
       fallback.textContent = label;
       img.replaceWith(fallback);
     }, { once: true });

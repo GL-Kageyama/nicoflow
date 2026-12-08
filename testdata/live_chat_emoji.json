@@ -1,0 +1,111 @@
+{
+  "continuationContents": {
+    "liveChatContinuation": {
+      "actions": [
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatTextMessageRenderer": {
+                "id": "emoji-text",
+                "authorExternalChannelId": "UC-emoji-text",
+                "authorName": {
+                  "simpleText": "本文"
+                },
+                "message": {
+                  "runs": [
+                    {
+                      "text": "ナイス😀👍🏽"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatTextMessageRenderer": {
+                "id": "emoji-native",
+                "authorExternalChannelId": "UC-emoji-native",
+                "authorName": {
+                  "simpleText": "ネイティブ"
+                },
+                "message": {
+                  "runs": [
+                    {
+                      "emoji": {
+                        "emojiId": "👍🏽",
+                        "shortcuts": [
+                          ":thumbs_up:"
+                        ],
+                        "searchTerms": ["thumbs up"],
+                        "image": {
+                          "thumbnails": [
+                            {
+                              "url": "https://fonts.gstatic.com/s/e/notoemoji/latest/1f44d_1f3fd/512.png",
+                              "width": 24,
+                              "height": 24
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatTextMessageRenderer": {
+                "id": "emoji-encoded",
+                "authorExternalChannelId": "UC-emoji-encoded",
+                "authorName": {
+                  "simpleText": "ID形式"
+                },
+                "message": {
+                  "runs": [
+                    {
+                      "emoji": {
+                        "emojiId": "emoji_u1f600",
+                        "shortcuts": [
+                          ":smile:"
+                        ],
+                        "searchTerms": [
+                          "grinning face"
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "addChatItemAction": {
+            "item": {
+              "liveChatTextMessageRenderer": {
+                "id": "emoji-only",
+                "authorExternalChannelId": "UC-emoji-only",
+                "authorName": {
+                  "simpleText": "絵文字のみ"
+                },
+                "message": {
+                  "runs": [
+                    {
+                      "text": "🔥"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

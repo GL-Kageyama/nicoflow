@@ -352,14 +352,7 @@ fn parse_runs(message: &Value) -> (Vec<Run>, String) {
             let Some(emoji) = item.get("emoji") else {
                 continue;
             };
-            let label = emoji
-                .get("shortcuts")
-                .and_then(Value::as_array)
-                .and_then(|list| list.first())
-                .and_then(Value::as_str)
-                .or_else(|| emoji.get("emojiId").and_then(Value::as_str))
-                .map(str::to_owned)
-                .unwrap_or_else(|| ":emoji:".into());
+            let label = emoji_label(emoji);
             let url = last_thumbnail_url(emoji).unwrap_or_default();
             runs.push(Run::Emoji {
                 url,
@@ -374,6 +367,72 @@ fn parse_runs(message: &Value) -> (Vec<Run>, String) {
         text = value;
     }
     (runs, text)
+}
+
+fn emoji_label(emoji: &Value) -> String {
+    let shortcuts = emoji
+        .get("shortcuts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    let emoji_id = emoji.get("emojiId").and_then(Value::as_str);
+
+    shortcuts
+        .iter()
+        .copied()
+        .find(|value| contains_emoji_glyph(value))
+        .map(str::to_owned)
+        .or_else(|| {
+            emoji_id
+                .filter(|value| contains_emoji_glyph(value))
+                .map(str::to_owned)
+        })
+        .or_else(|| emoji_id.and_then(decode_emoji_id))
+        .or_else(|| shortcuts.first().map(|value| (*value).to_owned()))
+        .or_else(|| emoji_id.map(str::to_owned))
+        .unwrap_or_else(|| ":emoji:".into())
+}
+
+fn contains_emoji_glyph(value: &str) -> bool {
+    value.chars().any(|character| {
+        matches!(
+            character as u32,
+            0x1f000..=0x1faff | 0x2600..=0x27bf | 0x2300..=0x23ff
+        ) || matches!(character, '\u{20e3}' | '\u{fe0f}')
+    })
+}
+
+fn decode_emoji_id(value: &str) -> Option<String> {
+    let prefixed = value.starts_with("emoji_") || value.starts_with("emoji-");
+    let encoded = value
+        .strip_prefix("emoji_")
+        .or_else(|| value.strip_prefix("emoji-"))
+        .unwrap_or(value);
+    let tokens = encoded.split('_').collect::<Vec<_>>();
+    if tokens.len() < 2
+        && !prefixed
+        && !tokens
+            .first()
+            .is_some_and(|token| token.starts_with('u') || token.starts_with('U'))
+    {
+        return None;
+    }
+
+    let mut decoded = String::new();
+    for token in tokens {
+        let hex = token
+            .strip_prefix('u')
+            .or_else(|| token.strip_prefix('U'))
+            .unwrap_or(token);
+        if hex.len() < 4 || hex.len() > 6 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let codepoint = u32::from_str_radix(hex, 16).ok()?;
+        decoded.push(char::from_u32(codepoint)?);
+    }
+    (!decoded.is_empty()).then_some(decoded)
 }
 
 fn continuation_from_object(value: &Value) -> Option<String> {
@@ -528,6 +587,7 @@ mod tests {
     use super::*;
 
     const BASIC: &str = include_str!("../../../testdata/live_chat_basic.json");
+    const EMOJI: &str = include_str!("../../../testdata/live_chat_emoji.json");
     const SUPERCHAT: &str = include_str!("../../../testdata/live_chat_superchat.json");
     const DELETE: &str = include_str!("../../../testdata/live_chat_delete.json");
     const UNKNOWN: &str = include_str!("../../../testdata/live_chat_unknown.json");
@@ -596,6 +656,50 @@ mod tests {
                 .any(|run| matches!(run, Run::Emoji { label, .. } if label == ":nico:"))
         }));
         assert_eq!(next_continuation(&value), Some(("next-token".into(), 3000)));
+    }
+
+    #[test]
+    fn emoji_fixture_prefers_unicode_over_youtube_shortcuts() {
+        let value = serde_json::from_str::<Value>(EMOJI).expect("fixture");
+        let comments = parse_actions(&value)
+            .into_iter()
+            .filter_map(|action| match action {
+                ParsedAction::Chat(comment) => Some(comment),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(comments.len(), 4);
+        assert_eq!(comments[0].text, "ナイス😀👍🏽");
+        assert!(matches!(
+            comments[0].runs.as_slice(),
+            [Run::Text { text }] if text == "ナイス😀👍🏽"
+        ));
+        assert_eq!(comments[1].text, "👍🏽");
+        assert!(matches!(
+            comments[1].runs.as_slice(),
+            [Run::Emoji { url, label }]
+                if url == "https://fonts.gstatic.com/s/e/notoemoji/latest/1f44d_1f3fd/512.png"
+                    && label == "👍🏽"
+        ));
+        assert_eq!(comments[2].text, "😀");
+        assert!(matches!(
+            comments[2].runs.as_slice(),
+            [Run::Emoji { url, label }] if url.is_empty() && label == "😀"
+        ));
+        assert_eq!(comments[3].text, "🔥");
+    }
+
+    #[test]
+    fn decodes_encoded_native_emoji_ids_with_sequences() {
+        assert_eq!(decode_emoji_id("emoji_u1f44d"), Some("👍".into()));
+        assert_eq!(decode_emoji_id("emoji_1f44d"), Some("👍".into()));
+        assert_eq!(decode_emoji_id("emoji_u1f44d_u1f3fd"), Some("👍🏽".into()));
+        assert_eq!(
+            decode_emoji_id("emoji_u1f469_u200d_u1f4bb"),
+            Some("👩‍💻".into())
+        );
+        assert_eq!(decode_emoji_id("custom-nico-emoji"), None);
     }
 
     #[test]

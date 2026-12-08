@@ -73,7 +73,7 @@ result;
 #[cfg(target_os = "windows")]
 fn attention_state_impl(pid: u32) -> WindowAttentionState {
     let script = format!(
-        r#"$code=@'
+        r##"$code=@'
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
@@ -102,7 +102,7 @@ public class ObsWindowAttention {{
     return (visible > 1 || suspected) ? "attention" : "clear";
   }}
 }}
-'@; Add-Type $code; [ObsWindowAttention]::Inspect({pid})"#
+'@; Add-Type $code; [ObsWindowAttention]::Inspect({pid})"##
     );
     let Some(output) = run_probe(
         Command::new("powershell.exe").args([

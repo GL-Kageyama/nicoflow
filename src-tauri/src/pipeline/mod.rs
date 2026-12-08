@@ -199,6 +199,27 @@ mod tests {
     }
 
     #[test]
+    fn native_and_custom_emoji_only_comments_are_accepted() {
+        let app = state();
+        let mut next = (*app.config()).clone();
+        next.commands.enabled = true;
+        app.set_config(next);
+
+        assert!(process(
+            Event::Chat(comment("yt:native", "😀👍🏽", "yt:user-1", 1)),
+            &app
+        )
+        .is_some());
+
+        let mut custom = comment("yt:custom", ":nico:", "yt:user-2", 2);
+        custom.runs = vec![Run::Emoji {
+            url: "https://yt3.ggpht.com/nico.png".into(),
+            label: ":nico:".into(),
+        }];
+        assert!(process(Event::Chat(custom), &app).is_some());
+    }
+
+    #[test]
     fn untouched_events_pass_through() {
         let app = state();
         assert!(matches!(process(Event::Clear, &app), Some(Event::Clear)));
