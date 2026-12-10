@@ -89,6 +89,10 @@ export function canApplyImage(studio) {
   return apply?.slotId !== slotId || apply?.kind !== "applying";
 }
 
+export function canRecoverObs(studio, recoveryBusy) {
+  return Boolean(studio?.enabled) && !recoveryBusy;
+}
+
 export function isSupportedStudioImageFile(file) {
   const mediaType = String(file?.type ?? "").toLowerCase();
   if (mediaType === "image/png" || mediaType === "image/jpeg") return true;

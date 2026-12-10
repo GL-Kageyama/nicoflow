@@ -1,6 +1,7 @@
 import {
   EMPTY_STUDIO_STATE,
   canApplyImage,
+  canRecoverObs,
   createStudioState,
   isSupportedStudioImageFile,
   reduceStudioEvent,
@@ -218,6 +219,7 @@ let studioImageCache = new Map();
 let lastStudioHistoryRenderKey = "";
 let studioTimer = 0;
 let studioActionBusy = false;
+let studioRecoveryBusy = false;
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -827,7 +829,7 @@ function renderStudio() {
     studioActionBusy || !obsReady || !["idle", "error"].includes(streamPhase);
   elements.studioStopButton.disabled =
     studioActionBusy || !["live", "unknown"].includes(streamPhase);
-  elements.studioShowButton.disabled = studioActionBusy || !enabled;
+  elements.studioShowButton.disabled = !canRecoverObs(studio, studioRecoveryBusy);
   elements.studioAddSlotButton.disabled = studioActionBusy || !enabled;
   elements.studioDropzone.setAttribute(
     "aria-disabled",
@@ -1424,8 +1426,27 @@ async function runStudioAction(action) {
   }
 }
 
+async function prepareStudioAfterEnable() {
+  if (!studio.enabled || studioActionBusy) return;
+  studioActionBusy = true;
+  renderStudio();
+  try {
+    const snapshot = await invoke("studio_prepare");
+    if (snapshot?.revision !== undefined) {
+      setStudioSnapshot(snapshot);
+    }
+  } catch (error) {
+    showToast(errorText(error), true);
+  } finally {
+    studioActionBusy = false;
+    await refreshStudio();
+    renderStudio();
+  }
+}
+
 async function toggleStudioEnabled() {
   const enabled = elements.studioEnabled.checked;
+  let prepareAfterSave = false;
   elements.studioEnabled.disabled = true;
   try {
     const saved = await invoke("set_config", {
@@ -1438,18 +1459,7 @@ async function toggleStudioEnabled() {
       studio.obs = createStudioState(EMPTY_STUDIO_STATE).obs;
       studio.stream = createStudioState(EMPTY_STUDIO_STATE).stream;
     } else {
-      studioActionBusy = true;
-      renderStudio();
-      try {
-        const snapshot = await invoke("studio_prepare");
-        if (snapshot?.revision !== undefined) {
-          setStudioSnapshot(snapshot);
-        }
-      } catch (error) {
-        showToast(errorText(error), true);
-      } finally {
-        studioActionBusy = false;
-      }
+      prepareAfterSave = true;
     }
     elements.saveState.textContent = "保存しました";
     await refreshStudio();
@@ -1458,7 +1468,32 @@ async function toggleStudioEnabled() {
     elements.studioEnabled.checked = !enabled;
   } finally {
     elements.studioEnabled.disabled = false;
-    studioActionBusy = false;
+    renderStudio();
+  }
+  if (prepareAfterSave) {
+    void prepareStudioAfterEnable();
+  }
+}
+
+async function showObsRecovery() {
+  if (!canRecoverObs(studio, studioRecoveryBusy)) return;
+  studioRecoveryBusy = true;
+  renderStudio();
+  try {
+    const outcome = await Promise.race([
+      invoke("studio_show_obs").then(() => "done"),
+      new Promise((resolve) => window.setTimeout(() => resolve("timeout"), 3000)),
+    ]);
+    if (outcome === "timeout") {
+      showToast(
+        "OBS の表示応答を確認できませんでした。OBS の状態を確認して再試行してください",
+        true,
+      );
+    }
+  } catch (error) {
+    showToast(errorText(error), true);
+  } finally {
+    studioRecoveryBusy = false;
     renderStudio();
   }
 }
@@ -1682,9 +1717,7 @@ function bindEvents() {
   elements.studioStopButton.addEventListener("click", () =>
     runStudioAction(() => invoke("studio_stop_stream")),
   );
-  elements.studioShowButton.addEventListener("click", () =>
-    runStudioAction(() => invoke("studio_show_obs")),
-  );
+  elements.studioShowButton.addEventListener("click", showObsRecovery);
   elements.studioSlotSelect.addEventListener("change", selectStudioSlot);
   elements.studioAddSlotButton.addEventListener("click", openStudioSlotDialog);
   elements.studioSlotMode.addEventListener("change", updateStudioSlotMode);

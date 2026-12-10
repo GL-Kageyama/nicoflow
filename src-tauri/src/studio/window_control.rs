@@ -1,7 +1,23 @@
+#[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
+#[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
 use super::error::StudioError;
+
+#[cfg(target_os = "windows")]
+use windows::core::BOOL;
+#[cfg(target_os = "windows")]
+use windows::Win32::Foundation::{HWND, LPARAM};
+#[cfg(target_os = "windows")]
+use windows::Win32::System::Threading::AttachThreadInput;
+#[cfg(target_os = "windows")]
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, BringWindowToTop, EnumWindows, GetClassNameW, GetForegroundWindow,
+    GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, SetWindowPos,
+    ShowWindowAsync, SwitchToThisWindow, ASFW_ANY, HWND_NOTOPMOST, HWND_TOPMOST, SHOW_WINDOW_CMD,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE,
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WindowAttentionState {
@@ -72,57 +88,80 @@ result;
 
 #[cfg(target_os = "windows")]
 fn attention_state_impl(pid: u32) -> WindowAttentionState {
-    let script = format!(
-        r##"$code=@'
-using System;
-using System.Text;
-using System.Runtime.InteropServices;
-public class ObsWindowAttention {{
-  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr extra);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint command);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder text, int count);
-  public static string Inspect(uint target) {{
-    int visible = 0;
-    bool suspected = false;
-    EnumWindows((h, l) => {{
-      uint pid; GetWindowThreadProcessId(h, out pid);
-      if (pid != target || !IsWindowVisible(h)) return true;
-      visible += 1;
-      if (GetWindow(h, 4) != IntPtr.Zero) suspected = true;
-      var title = new StringBuilder(512); GetWindowText(h, title, title.Capacity);
-      var windowClass = new StringBuilder(256); GetClassName(h, windowClass, windowClass.Capacity);
-      if (windowClass.ToString() == "#32770") suspected = true;
-      if (title.Length > 0 && title.ToString().IndexOf("OBS", StringComparison.OrdinalIgnoreCase) < 0) suspected = true;
-      return true;
-    }}, IntPtr.Zero);
-    return (visible > 1 || suspected) ? "attention" : "clear";
-  }}
-}}
-'@; Add-Type $code; [ObsWindowAttention]::Inspect({pid})"##
-    );
-    let Some(output) = run_probe(
-        Command::new("powershell.exe").args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ]),
-        Duration::from_millis(1800),
-    ) else {
-        return WindowAttentionState::Unknown;
+    let mut scan = WindowsAttentionScan {
+        pid,
+        visible_windows: 0,
+        suspected_modal: false,
     };
-    if !output.status.success() {
+    let result = unsafe {
+        EnumWindows(
+            Some(scan_windows_attention),
+            LPARAM((&mut scan as *mut WindowsAttentionScan) as isize),
+        )
+    };
+    if result.is_err() {
         return WindowAttentionState::Unknown;
     }
-    parse_attention_output(&String::from_utf8_lossy(&output.stdout))
+    if scan.visible_windows == 0 {
+        WindowAttentionState::Unknown
+    } else if scan.suspected_modal {
+        WindowAttentionState::SuspectedModal
+    } else {
+        WindowAttentionState::Clear
+    }
 }
 
+#[cfg(target_os = "windows")]
+struct WindowsAttentionScan {
+    pid: u32,
+    visible_windows: u32,
+    suspected_modal: bool,
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn scan_windows_attention(window: HWND, lparam: LPARAM) -> BOOL {
+    let scan = unsafe { &mut *(lparam.0 as *mut WindowsAttentionScan) };
+    let mut window_pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(window, Some(&mut window_pid));
+    }
+    if window_pid != scan.pid || !unsafe { IsWindowVisible(window) }.as_bool() {
+        return BOOL(1);
+    }
+
+    let class_name = windows_text(window, GetClassNameW);
+    let title = windows_text(window, GetWindowTextW);
+    if is_obs_helper_window(&class_name, &title) {
+        return BOOL(1);
+    }
+    let titled_qt_window = class_name.starts_with("Qt") && !title.is_empty();
+    let normalized_title = title.to_ascii_lowercase();
+    if titled_qt_window && normalized_title.starts_with("obs ") {
+        scan.visible_windows += 1;
+    } else if class_name == "#32770"
+        || (titled_qt_window
+            && [
+                "error",
+                "update",
+                "permission",
+                "warning",
+                "wizard",
+                "エラー",
+                "更新",
+                "権限",
+                "警告",
+                "自動構成",
+                "設定",
+            ]
+            .iter()
+            .any(|keyword| normalized_title.contains(keyword)))
+    {
+        scan.suspected_modal = true;
+    }
+    BOOL(1)
+}
+
+#[cfg(target_os = "macos")]
 fn run_probe(command: &mut Command, timeout: Duration) -> Option<std::process::Output> {
     command
         .stdin(Stdio::null())
@@ -145,6 +184,7 @@ fn run_probe(command: &mut Command, timeout: Duration) -> Option<std::process::O
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn parse_attention_output(output: &str) -> WindowAttentionState {
     match output.trim().to_ascii_lowercase().as_str() {
         "attention" => WindowAttentionState::SuspectedModal,
@@ -205,39 +245,93 @@ fn minimize_impl(pid: u32) -> Result<(), StudioError> {
 
 #[cfg(target_os = "windows")]
 fn run_windows_window_script(pid: u32, minimize: bool) -> Result<(), StudioError> {
-    let show_window = if minimize { "6" } else { "9" };
-    let script = format!(
-        r#"$code=@'
-using System;
-using System.Runtime.InteropServices;
-public class ObsWindow {{
-  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr extra);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int command);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  public static void Apply(uint target, int command) {{
-    EnumWindows((h, l) => {{ uint pid; GetWindowThreadProcessId(h, out pid); if (pid == target) {{ ShowWindow(h, command); SetForegroundWindow(h); }} return true; }}, IntPtr.Zero);
-  }}
-}}
-'@; Add-Type $code; [ObsWindow]::Apply({pid}, {show_window})"#
-    );
-    let output = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ])
-        .output()
-        .map_err(|_| StudioError::WindowUnsupported)?;
-    if output.status.success() {
+    let mut action = WindowsWindowAction {
+        pid,
+        command: if minimize { SW_MINIMIZE } else { SW_RESTORE },
+        apply_foreground: !minimize,
+        affected_windows: 0,
+    };
+    let result = unsafe {
+        EnumWindows(
+            Some(apply_window_action),
+            LPARAM((&mut action as *mut WindowsWindowAction) as isize),
+        )
+    };
+    if result.is_ok() && action.affected_windows > 0 {
         Ok(())
     } else {
         Err(StudioError::WindowUnsupported)
     }
+}
+
+#[cfg(target_os = "windows")]
+struct WindowsWindowAction {
+    pid: u32,
+    command: SHOW_WINDOW_CMD,
+    apply_foreground: bool,
+    affected_windows: u32,
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn apply_window_action(window: HWND, lparam: LPARAM) -> BOOL {
+    let action = unsafe { &mut *(lparam.0 as *mut WindowsWindowAction) };
+    let mut window_pid = 0;
+    unsafe {
+        GetWindowThreadProcessId(window, Some(&mut window_pid));
+    }
+    let class_name = windows_text(window, GetClassNameW);
+    let title = windows_text(window, GetWindowTextW);
+    if window_pid != action.pid
+        || is_obs_helper_window(&class_name, &title)
+        || !title.to_ascii_lowercase().starts_with("obs ")
+    {
+        return BOOL(1);
+    }
+    unsafe {
+        let _ = ShowWindowAsync(window, action.command);
+        if action.apply_foreground {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            let mut target_pid = 0;
+            let target_thread = GetWindowThreadProcessId(window, Some(&mut target_pid));
+            let foreground = GetForegroundWindow();
+            let mut foreground_pid = 0;
+            let foreground_thread = GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
+            let attached = target_thread != 0
+                && foreground_thread != 0
+                && target_thread != foreground_thread
+                && AttachThreadInput(foreground_thread, target_thread, true).as_bool();
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW;
+            let _ = SetWindowPos(window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            let _ = SetWindowPos(window, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags);
+            let _ = BringWindowToTop(window);
+            let _ = SetForegroundWindow(window);
+            SwitchToThisWindow(window, true);
+            if attached {
+                let _ = AttachThreadInput(foreground_thread, target_thread, false);
+            }
+        }
+    }
+    action.affected_windows += 1;
+    BOOL(1)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_text(window: HWND, read: unsafe fn(HWND, &mut [u16]) -> i32) -> String {
+    let mut buffer = [0u16; 512];
+    let length = unsafe { read(window, &mut buffer) };
+    if length <= 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buffer[..length as usize])
+}
+
+#[cfg(target_os = "windows")]
+fn is_obs_helper_window(class_name: &str, title: &str) -> bool {
+    title.is_empty()
+        || title == "NicoFlow"
+        || (class_name.starts_with("Qt") && title.starts_with("_q_titlebar"))
+        || title.starts_with("GDI+ Window")
+        || title.starts_with("QTrayIconMessageWindow")
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -312,6 +406,24 @@ pub mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn obs_qt_helper_titlebars_are_not_treated_as_modals() {
+        assert!(is_obs_helper_window("Qt652_QWindow", "_q_titlebar"));
+        assert!(is_obs_helper_window(
+            "Qt652_QWindow",
+            "GDI+ Window (obs64.exe)"
+        ));
+        assert!(is_obs_helper_window(
+            "Qt652_QWindow",
+            "QTrayIconMessageWindow"
+        ));
+        assert!(is_obs_helper_window("Qt652_QWindow", "NicoFlow"));
+        assert!(!is_obs_helper_window(
+            "Qt652_QWindow",
+            "OBS 30.2.3 - ポータブルモード"
+        ));
+    }
 
     #[test]
     fn attention_probe_output_is_strict() {

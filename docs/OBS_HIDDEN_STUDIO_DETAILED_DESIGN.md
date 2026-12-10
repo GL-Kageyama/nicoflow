@@ -2,15 +2,15 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Phase 1〜5 Pass（macOS 実機）、Phase 6 Blocked（Windows・実障害注入・配布未完了） |
+| 状態 | macOS / Windows 11・OBS 28/30/31/33 正常経路 Pass / Phase 6 Partial Pass（配信tray終了E2E・音声・Windows 10・OBS 29/32・DPI 200%・署名等Blocked） |
 | 親文書 | [OBS Hidden Studio 設計・仕様書](OBS_HIDDEN_STUDIO.md) |
 | 実装計画 | [実装計画](OBS_HIDDEN_STUDIO_IMPLEMENTATION_PLAN.md) |
 | テスト計画 | [テスト・受け入れ計画](OBS_HIDDEN_STUDIO_TEST_PLAN.md) |
 | 受け入れ記録 | [検証・受け入れ記録](OBS_HIDDEN_STUDIO_ACCEPTANCE.md) |
-| 対象ブランチ | `codex/obs-hidden-live-image-swap` |
+| 対象ブランチ | `main` |
 | 対象OS | macOS 12 以降、Windows 10 1809 以降 |
 | OBS | OBS Studio 28 以降、obs-websocket 5 系 |
-| 最終更新 | 2026-12-09 |
+| 最終更新 | 2026-12-11 |
 
 ## 1. 文書の目的
 
@@ -298,8 +298,9 @@ obws = { version = "0.14", features = ["events"] }
 `obws` 0.14 の既定値は OBS 30.2 以降を前提とするため、その既定比較だけに
 依存しない。接続設定で既定の version gate を無効化したうえで、`GetVersion` の
 結果から OBS major >= 28、obs-websocket major >= 5 を明示的に検証する。
-fake WebSocket では OBS 28 handshake と OBS 27 拒否を確認済みだが、OBS 28 / 29 の
-実機互換性は Phase 6 まで未完了とする。
+fake WebSocket では OBS 28 handshake と OBS 27 拒否を確認した。Windows実機では
+OBS 28.1.2 / 30.2.3 / 31.1.2 / 33.0.3 で接続、scene/input取得、管理画像sourceの
+作成・適用・読み戻しを確認した。OBS 29 / 32は未導入のためBlockedとして残す。
 
 ## 6. OBS プロセスとウィンドウ
 
@@ -330,7 +331,13 @@ pub struct OwnedObsProcess {
   そのため起動引数はOSで分けるが、「接続後はバックグラウンド」「`OBS を表示`で復旧可能」
   という外から見た契約は共通にする。
 - `OBS を表示` は所有権に関係なく、OBS の起動と前面化を試みる。
+- 起動直後はプロセスが存在してもメインウィンドウ未生成の場合があるため、
+  activateの`WINDOW_UNSUPPORTED`を最大10秒リトライする。
+- 終了途中の旧PIDが一時的に残る競合では、25ms/100ms程度の安定確認後も生きた
+  メインウィンドウが得られなければ、旧PIDを復旧成功と扱わず新規所有OBSを起動する。
 - OBS が終了したら子プロセス待機と WebSocket 切断の両方から通知する。
+- `ExitStarted` / `Disconnected`後のreconnectが`Ready`へ戻る際は、その時点の所有PIDを
+  snapshotへ再同期する。所有していないOBSへ所有権を付け替えない。
 - NicoFlow の正常終了時は Tauri の `RunEvent::Exit` で、保持している所有 `Child` だけに
   正常終了を要求して待機する。macOS は `NSRunningApplication.terminate`、Windows は
   `/F` なしの `taskkill` を使い、応答しない場合だけ強制終了へフォールバックする。
@@ -340,10 +347,10 @@ pub struct OwnedObsProcess {
 - tray の「終了」、OS のアプリ終了、`Cmd+Q` など通常のイベントループ終了を対象とする。
   クラッシュ、強制終了、OS シャットダウンでは終了フックを保証しない。
 - 同じプロセスを二重起動せず、PID が消えた場合は所有権を解除する。
-- Windows の実行中プロセス判定はローカライズされた `tasklist` のメッセージを使わず、
-  `/FO CSV /NH` の PID 列を解析する。英語以外の OS 表示言語でも判定できる設計だが、
-  引用符付きCSV、大文字小文字、無関係プロセス、ローカライズ案内文を Unit test で
-  確認する。Windows 実機での確認までは互換性 Pass にしない。
+- Windows の実行中プロセス判定は Toolhelp32 で `obs64.exe` の PID を直接列挙する。
+  GUIサブシステムのアプリから `tasklist` を起動すると標準入力の継承で待機する実機
+  不具合があったため、子プロセス、表示言語、標準入出力に依存しない。PID生存確認も
+  同じ列挙結果を使う。
 
 ### 6.2 ウィンドウ制御
 
@@ -356,6 +363,9 @@ pub trait ObsWindowControl: Send + Sync {
 ```
 
 - macOS と Windows で実装を分け、PID が一致するトップレベルウィンドウだけを操作する。
+  Windows は user32 API を直接呼び、`OBS ...` メインウィンドウだけを
+  `ShowWindowAsync` / `BringWindowToTop` / `SetForegroundWindow` の対象にする。
+  GDI、Qt titlebar、統計、トレイなどOBSの補助ウィンドウは対象外とする。
 - モーダル検知はクリックやキー入力を送らない読み取り専用処理とする。macOS は
   CoreGraphics の可視トップレベルウィンドウ名を、Windows は user32 の可視ウィンドウ、
   owner、class、title を調べる。取得値を解釈できない環境は `Unknown` とし、状態を
@@ -381,9 +391,9 @@ pub trait ObsWindowControl: Send + Sync {
   既存プロセスのメインウィンドウを show / unminimize / focus する。二重起動は作らない。
 - `hideObsWhenReady=true` の自動起動は、Windowsでは `--minimize-to-tray`、macOSでは
   通常起動後の `NSRunningApplication.hide` を使う。初回ダイアログ完了と
-  `OBS を表示` による復旧は、
-  macOS / Windows の実機でPhase 6の受入対象とし、未完了のままPassにしない。
-- 実装方式と利用APIは Phase 0 スパイクの結果で確定する。
+  `OBS を表示` による復旧は、macOS / Windowsの実機でPassした。
+- 実装方式と利用APIは Phase 0 スパイクと Windows 11 / OBS 33.0.3 実機の結果で確定した。
+  PowerShell `Add-Type` は子プロセスが終了せず復旧操作が待機したため使わない。
 
 ## 7. 設定 v2 と移行
 
@@ -489,7 +499,9 @@ impl ImageStore {
 6. 同じスロットに同じ SHA-256 のアセットがあれば再利用する。
 7. 新規なら一時ファイルへコピーし、内容を再ハッシュして一致を確認する。
 8. `sync_all` 後、同一ディレクトリ内で rename して不変アセットを確定する。
-9. サムネイルを別ファイルへ同上の方法で作る。失敗は警告に留める。
+9. サムネイルをJPEGの別ファイルへ同上の方法で作る。Windowsでは読み取り専用
+   ハンドルの `sync_all` が失敗するため、一時ファイルを読み書き可能で開いて同期する。
+   サムネイル失敗は警告に留める。
 10. 履歴へ追加し、現在アセットと未完了ジャーナルを保護対象から除外して削除する。
 
 同名・同一パスでも内容が変われば SHA-256 が変わるため、新しい `AssetId` になる。
@@ -572,6 +584,8 @@ bounds の幅・高さを要求へ含めない。 `manageTransform=false` の場
 - アセットは取り込み済みで、完全に書き込み済みである。
 - OBS へ渡す `file` は canonicalize 済みの絶対パスである。OBS が相対パスを
   受理しても、NicoFlow は相対パスを送らない。
+- Windowsの`canonicalize`は`\\?\C:\...`形式を返すことがある。これは絶対・canonicalの
+  拡張長パスとしてそのままOBSへ渡し、UNCの取込元パスをOBSへ直接渡さない。
 - スロット Mutex を取得済みである。
 - OBS 接続は `Ready` である。
 - 対象入力は `image_source` で、スロットの管理対象と一致する。
@@ -789,7 +803,7 @@ IPC のエラー envelope は次に固定する。
 - OBS 適用は取り込み完了後 1.5 秒以内を p95 目標とする。
 - 適用中の OBS 読み戻しは短いポーリングとし、UI をブロックしない。
 - 20 MiB の上限を超えるファイルは読み込まない。
-- サムネイル生成は最大 512 px の長辺とし、UI 表示用に WebP または JPEG を使う。
+- サムネイル生成は最大 512 px の長辺とし、UI 表示用に JPEG を使う。
 - 履歴読み込みはスロット単位で遅延し、起動時に全画像をデコードしない。
 - イベントは 100 ms 以内にまとめ、每秒の高頻度更新で DOM を再構築しない。
 
@@ -819,7 +833,7 @@ IPC のエラー envelope は次に固定する。
 | ADR-016 | 画像選択は dialog のパスではなく WebView の File bytes を IPC で渡す |
 | ADR-017 | プレビューは AssetId から data URL を作り、管理画像の絶対パスを返さない |
 | ADR-018 | macOS のウィンドウ操作は PID を限定した `osascript`/JXA と System Events を使う |
-| ADR-019 | Windows のウィンドウ操作実装はあるが、実機・Windows CI 完了までは未対応扱いとする |
+| ADR-019 | Windowsのウィンドウ操作はWin32 APIを直接呼び、対象PIDのOBSメインウィンドウだけを操作する。実機で復旧を確認済み |
 | ADR-020 | Studio IPC のエラーは安全な固定 envelope だけを返し、内部エラー文字列を公開しない |
 | ADR-021 | スロット管理と reconciliation は MVP では `controller.rs` にまとめる |
 | ADR-022 | NicoFlow 更新の確認・インストールは Studio 配信 phase の `Starting` / `Live` / `Stopping` / `Unknown` を抑止条件にする |
@@ -834,10 +848,10 @@ IPC のエラー envelope は次に固定する。
 | macOS 非表示・前面化 | OS 公式 API または安全な代替 | PID 限定の `osascript`/JXA で `NSRunningApplication.hide` / `unhide` / `activateWithOptions(3)` | System EventsのAutomation権限に依存せず、最小化ウィンドウを直接操作しない。OBSのモーダルやボタンは自動操作しない |
 | OBS モーダル検知 | OS ダイアログを直接操作せず状態を要求 | macOS は CoreGraphics、Windows は user32 で可視ウィンドウ情報を読む | 画面収録権限等で title が取れない場合は `Unknown` として誤検知を避ける。ヒューリスティックの実機受入は Phase 6 に残す |
 | モーダル表示復旧 | 検出時に OBS を自動前面化 | `NeedsAttention` と `OBS を表示` を提示 | ユーザー起動 OBS の意図しない前面化を避け、ダイアログを自動操作しない。復旧は明示操作にする |
-| Windows ウィンドウ操作 | Phase 0 で方式確定 | PowerShell から user32 API を呼ぶ実装を追加 | ローカル macOS では Windows 実機・MSVC ビルドを完了できず未対応扱い。Windows 実機または CI で PID 限定動作を検証するまで Pass にしない |
+| Windows ウィンドウ操作 | Phase 0 で方式確定 | Rustからuser32 APIを直接呼ぶ | PowerShell `Add-Type` 子プロセスが終了せず表示操作が待機したため。GDI/Qt補助ウィンドウを除外し、Windows 11 / OBS 33.0.3で所有OBSの自動最小化・表示復旧・最後のウィンドウ消失競合からの復旧を実機確認 |
 | エラー IPC | 内部エラーと user message を併記 | 安全な `message` / `safeMessage` と code のみ | フルパスや OBS 応答を漏らさない。詳細診断は内部ログへ分離する |
 | モジュール分割 | `image_slot.rs`、`reconcile.rs` | `controller.rs` 内の private 処理 | 適用排他と読み戻し順序を一体で維持する。安定後に分割する |
-| OBS version gate | `obws` の既定 OBS 30.2+ 判定 | 既定 gate を無効化し、OBS 28+ / WebSocket 5+ を明示検証 | 製品要件の OBS 28 以降を満たす。fake protocol は Pass、実機 28 / 29 は未検証 |
+| OBS version gate | `obws` の既定 OBS 30.2+ 判定 | 既定 gate を無効化し、OBS 28+ / WebSocket 5+ を明示検証 | 製品要件の OBS 28 以降を満たす。Windows実機の28.1.2 / 30.2.3 / 31.1.2 / 33.0.3で対象APIをPass。29 / 32は未検証 |
 | 適用ジャーナル | file と current asset の復旧 | from/to transform も保存・復旧 | transform 変更を伴う適用でも再起動後に画像と配置を一致させる。古いジャーナルは transform なしを許容する |
 | transform 要求 | fit で算出した位置とスケールだけを送る | 読み戻した alignment / bounds も保持し、`none` では bounds 寸法を省略 | 既存配置を不必要に変えず、OBS の `RequestFieldOutOfRange` を避ける。未対応 bounds mode は実機差として扱う |
 | 起動順序 | Studio と既存 OBS 設定を独立起動 | feature flag 有効時だけ Studio 準備後に旧設定を直列実行。UI で有効化した場合も直ちに準備 | NicoFlow 起動 OBS への接続競合を避ける。無効時は既存動作をそのまま維持する |

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   EMPTY_STUDIO_STATE,
   canApplyImage,
+  canRecoverObs,
   createStudioState,
   isSupportedStudioImageFile,
   reduceStudioEvent,
@@ -85,6 +86,13 @@ test("image apply is disabled while the active slot is busy", () => {
     }),
     true,
   );
+});
+
+test("OBS recovery remains available while another studio action is busy", () => {
+  const enabled = { enabled: true };
+  assert.equal(canRecoverObs(enabled, false), true);
+  assert.equal(canRecoverObs(enabled, true), false);
+  assert.equal(canRecoverObs({ enabled: false }, false), false);
 });
 
 test("studio image files accept PNG and JPEG MIME or extension fallbacks", () => {

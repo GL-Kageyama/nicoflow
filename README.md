@@ -14,7 +14,8 @@ Windows / macOS 向けデスクトップアプリです。NicoFlow から OBS �
 NicoFlow は YouTube、Google、OBS から承認または提携を受けていません。
 
 初めて配信する場合は、[YouTube Studio + OBS + NicoFlow の配信開始ガイド](docs/LIVE_SETUP.md)
-を上から順に進めてください。
+を上から順に進めてください。Windows 11で起動、復旧、終了まで確認する場合は
+[Windows 11 運用手順](docs/WINDOWS_11_RUNBOOK.md) を使用してください。
 
 ## 特長
 
@@ -32,7 +33,7 @@ NicoFlow は YouTube、Google、OBS から承認または提携を受けてい�
 
 ## 必要環境
 
-- Windows 10 1809 以降、Windows 11、または macOS 12 以降
+- Windows 11（実機検証済み）、Windows 10 1809以降（未検証）、または macOS 12 以降
 - OBS Studio 28 以降
 - ログインなしで閲覧できる公開中の YouTube Live 配信
 - コメント受信中のインターネット接続
@@ -64,7 +65,7 @@ OBS は NicoFlow の所有物として扱わず、終了時にも残します。
 | OS | ビルド成果物 | 補足 |
 |---|---|---|
 | macOS 12 以降 | [`NicoFlow_0.1.0_aarch64.dmg`](dist/macos/NicoFlow_0.1.0_aarch64.dmg) | Apple Silicon 用。Intel Mac は非対応 |
-| Windows 10 / 11 x64 | [`NicoFlow_0.1.0_x64.exe`](dist/windows/NicoFlow_0.1.0_x64.exe) | インストール不要のポータブル実行ファイル |
+| Windows 11 x64（Windows 10は未検証） | [`NicoFlow_0.1.0_x64.exe`](dist/windows/NicoFlow_0.1.0_x64.exe) | インストール不要のポータブル実行ファイル |
 
 macOS では DMG を開き、`NicoFlow.app` を `Applications` へ移動します。Windows では
 EXE を任意のフォルダへ置いて起動します。Windows 10 / 11 では WebView2 Runtime が
@@ -89,6 +90,7 @@ EXE を任意のフォルダへ置いて起動します。Windows 10 / 11 では
 | やりたいこと | ドキュメント |
 |---|---|
 | 同梱ビルドの種類とハッシュ値を確認する | [配布ビルド](dist/README.md) |
+| Windows 11で起動、OBS復旧、配信、終了を確認する | [Windows 11 運用手順](docs/WINDOWS_11_RUNBOOK.md) |
 | YouTube Studio から OBS、NicoFlow まで配信を始める | [配信開始ガイド](docs/LIVE_SETUP.md) |
 | インストールして最初の配信に接続する | [導入ガイド](docs/GETTING_STARTED.md) |
 | 日常の操作と設定項目を確認する | [使い方](docs/USAGE.md) |
@@ -116,8 +118,8 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cd ..
-node --test overlay/ scripts/
-for file in overlay/*.js web/*.js; do node --check "$file"; done
+node --test overlay/*.test.js scripts/*.test.mjs web/*.test.mjs
+for file in overlay/*.js web/*.js scripts/*.mjs; do node --check "$file"; done
 ```
 
 プラットフォーム別の前提条件、debug / release ビルド、成果物の場所は

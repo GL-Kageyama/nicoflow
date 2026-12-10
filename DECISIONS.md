@@ -28,4 +28,29 @@
 - リプレイ JSONL は 1 行につき `{"offsetMs": 0, "action": {...Innertube action...}}` とし、`offsetMs` は単調増加に限定する。既存の `parse_actions` を再利用し、コメント、スーパーチャット、削除、作者削除を同じ pipeline へ流すため。ファイルは 1 行ずつ読み、長時間分でも全行をメモリへ保持しない。
 - リプレイ由来のコメント ID と作者 ID は既存の `yt:` 接頭辞を `replay:` に置き換える。ライブ source と tombstone / BAN の ID を衝突させず、凍結型の `CommentId` / `AuthorId` の出所接頭辞規則を守るため。
 - 公式 Data API モードは実装しない。API キーの入力・安全な保存、認証方式、クォータ表示のいずれにも凍結済み設定キーがなく、`source.kind` と設定スキーマを変更しない限りユーザーがモードを構成できないため。M6 の任意タスクとして、契約を変えずに提供可能かを照合した結果をここに記録する。
+- Windows の OBS プロセス検出は `tasklist` 子プロセスではなく Toolhelp32 を使う。
+  `windows_subsystem = "windows"` のアプリから `tasklist` の標準入力を継承すると、
+  `studio_prepare` が `Launching` のまま停止する実機不具合があり、子プロセスの
+  標準入出力・ローカライズ・セキュリティ製品の影響を避ける必要があるため。
+- Windows の OBS 表示・最小化・注意状態検知は PowerShell + `Add-Type` ではなく
+  Win32 API を直接呼ぶ。PowerShell子プロセスが終了せず `OBS を表示` が待機した実機
+  不具合があり、復旧操作を外部スクリプト実行ポリシーへ依存させないため。
+  前面化は対象PIDの `OBS ...` メインウィンドウだけを操作し、GDI、Qt titlebar、
+  統計などの補助ウィンドウは対象外にする。
+- Studio準備はUI全体のBusyにせずバックグラウンド化し、`OBS を表示` と
+  feature flag無効化を常に操作可能にする。切替操作が終わらないとユーザーが
+  OBS確認やロールバックへ進めないため。表示IPCには3秒のUIウォッチドッグを置く。
+- JPEGサムネイルの一時ファイルは読み書き可能なハンドルで `sync_all()` する。
+  Windowsでは読み取り専用ハンドルのFlushFileBuffersが失敗し、通常取込でも
+  サムネイルだけが生成されない実機差があったため。
+- リプレイURLはmacOSの `replay:///Users/...` とWindowsの `replay://C:/...` を
+  両方文書化する。画面の例はOS固有のパスを断定せず `replay://...` と表示する。
+- `OBSを表示`はプロセス存在だけで成功扱いにせず、メインウィンドウのactivate成功と
+  短時間の生存確認まで行う。Windowsでは起動直後の`WINDOW_UNSUPPORTED`と、終了途中の
+  旧PIDが一時的に残る競合を実機確認したため。旧PIDが消えた場合は新規所有OBSを起動する。
+- reconnect成功時のsnapshotは、その時点の`ObsProcessManager`所有PIDを再同期する。
+  既存ユーザーOBSへの接続では所有PIDを付けず、NicoFlowが起動した`Child`だけを保持する。
+- Windowsの`canonicalize`が返す`\\?\C:\...`拡張長パスをOBSへそのまま渡す。UNCの取込元
+  パスはファイル読込にだけ使い、OBSには`NicoFlow\data\studio\images`配下の
+  canonicalize済み管理パスだけを公開する。
 

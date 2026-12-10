@@ -384,15 +384,10 @@ impl StudioController {
         let process = self.process.clone();
         let config = self.studio_config();
         let _pid = tokio::task::spawn_blocking(move || {
-            if let Some(pid) = process.running_pid() {
-                process.activate(pid)?;
-                Ok::<u32, StudioError>(pid)
-            } else {
-                process.show(
-                    config.scene_collection.as_deref(),
-                    config.scene_name.as_deref(),
-                )
-            }
+            process.show(
+                config.scene_collection.as_deref(),
+                config.scene_name.as_deref(),
+            )
         })
         .await
         .map_err(|_| StudioError::ObsNotRunning)??;
@@ -1311,6 +1306,7 @@ impl StudioController {
 
     fn publish_obs(&self, phase: ObsConnectionPhase, message: Option<String>) {
         self.mutate_snapshot(|snapshot| {
+            snapshot.obs.owned_pid = self.process.owned_pid();
             snapshot.obs.phase = phase;
             snapshot.obs.message = message;
         });
@@ -1360,6 +1356,7 @@ impl StudioController {
         let status = self.transport.stream_status().await?;
         self.ensure_enabled()?;
         self.mutate_snapshot(|snapshot| {
+            snapshot.obs.owned_pid = self.process.owned_pid();
             snapshot.obs.phase = ObsConnectionPhase::Ready;
             snapshot.obs.scene = Some(scene.clone());
             snapshot.obs.message = None;
@@ -2874,13 +2871,17 @@ mod tests {
                 .expect("kind"),
             Some("image_source".into())
         );
-        assert!(same_file(
-            &mock
-                .image_file("NicoFlow Image - Main")
-                .await
-                .expect("file"),
+        let observed = mock
+            .image_file("NicoFlow Image - Main")
+            .await
+            .expect("file");
+        assert!(observed.is_absolute());
+        assert_eq!(
+            observed,
             Path::new(&imported.asset.path)
-        ));
+                .canonicalize()
+                .expect("canonical managed asset")
+        );
         let _ = std::fs::remove_dir_all(images.root());
     }
 

@@ -577,7 +577,7 @@ where
             .map_err(std::io::Error::other)?;
         after_temporary_write(&temporary)?;
         {
-            let file = OpenOptions::new().read(true).open(&temporary)?;
+            let file = OpenOptions::new().read(true).write(true).open(&temporary)?;
             file.sync_all()?;
         }
         fs::rename(&temporary, destination)
@@ -728,6 +728,8 @@ mod tests {
         assert_eq!(first.asset.width, 32);
         assert_eq!(first.asset.height, 16);
         assert!(Path::new(&first.asset.path).exists());
+        let thumbnail = first.asset.thumbnail_path.as_deref().expect("thumbnail");
+        assert!(store.root().join(thumbnail).is_file());
         let _ = fs::remove_dir_all(store.root());
     }
 

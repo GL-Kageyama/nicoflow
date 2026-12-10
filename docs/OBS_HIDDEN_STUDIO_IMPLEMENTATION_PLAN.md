@@ -2,13 +2,13 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Phase 1〜5 Pass（macOS 実機）、Phase 6 Blocked（Windows・実障害注入・配布未完了） |
+| 状態 | macOS / Windows 11・OBS 28/30/31/33 正常経路 Pass / Phase 6 Partial Pass（配信tray終了E2E・音声・Windows 10・OBS 29/32・DPI 200%・署名等Blocked） |
 | 親文書 | [OBS Hidden Studio 設計・仕様書](OBS_HIDDEN_STUDIO.md) |
 | 詳細設計 | [詳細設計](OBS_HIDDEN_STUDIO_DETAILED_DESIGN.md) |
 | テスト計画 | [テスト・受け入れ計画](OBS_HIDDEN_STUDIO_TEST_PLAN.md) |
 | 受け入れ記録 | [検証・受け入れ記録](OBS_HIDDEN_STUDIO_ACCEPTANCE.md) |
-| 対象ブランチ | `codex/obs-hidden-live-image-swap` |
-| 最終更新 | 2026-12-09 |
+| 対象ブランチ | `main` |
+| 最終更新 | 2026-12-11 |
 
 ## 1. 目的と前提
 
@@ -55,16 +55,16 @@
 見積もりは OBS のウィンドウ制御と WebSocket の実機差を吸収するバッファを含む。
 OBS の全機能を再実装しない。Phase 4 と Phase 5 の一部は Phase 1 後に並行可能。
 
-### 2026-12-09 時点の進捗
+### 2026-12-11 時点の進捗
 
 | Phase | 状態 | 根拠 |
 |---|---|---|
 | 1 | Pass | v2移行、未知版拒否、契約、reducer、無効時回帰、絶対パス非公開を確認 |
-| 2 | Pass（macOS 正常経路） | 起動・所有PID・再接続・配信APIを実装。実OBSの子プロセス起動、自動非表示、`OBS を表示`、正常終了連動、限定公開配信の開始・停止・状態同期をmacOSで確認。実OBS再起動の受入はPhase 6 |
+| 2 | Pass（正常経路） | macOS正常経路Pass。Windows 11 / OBS 33.0.3でToolhelp32検出、所有OBS自動起動、非表示、表示復旧、旧PID消失競合復旧、ユーザーOBS維持、実OBS再起動後の所有PID復元を確認 |
 | 3 | Pass | 形式・容量・寸法・SHA-256・世代・履歴・JPEG/透過PNG/4Kを一時ストアで確認 |
-| 4 | Pass（macOS 正常経路） | 作成/登録、transform、読み戻し、設定保存失敗、rollback失敗、reconcileを自動検証。実配信中に20回差し替え、配信再開始なしを確認 |
-| 5 | Pass（macOS 正常経路） | 701〜720px相当、長い日本語名、150% DPI、キーボード、適用・履歴、実Tauri/実OBS結合を確認。スクリーンリーダーとWindows DPIはPhase 6 |
-| 6 | Blocked | 限定公開30分27秒、20回差し替え、macOS正常経路、最新bundleはPass。Windows、OBS 28/29、実障害注入、正式配布が未完了 |
+| 4 | Pass（macOS / Windows正常経路） | 作成/登録、transform、読み戻し、設定保存失敗、rollback失敗、reconcileを自動検証。Windows実配信でも20回差し替え、失敗0、p95 599ms、配信再開始なしを確認 |
+| 5 | Partial Pass | macOS正常経路Pass。Windows 11 / 150% DPIで長い日本語名、PNG/JPEG、D&D、履歴、エラー表示を確認。100/125/200% DPIとスクリーンリーダーはPhase 6 |
+| 6 | Partial Pass / Blocked項目あり | Windows限定公開34分43秒、20回差し替え、実コメント、実OBS再起動、DPI実変更、UNCパス、OBS 28/30/31/33はPass。音声、DPI 200%、Windows 10、OBS 29/32、配信tray終了E2E、正式配布が未完了 |
 
 ## 4. Phase 0: OBS API・ウィンドウ実機スパイク
 
@@ -81,12 +81,14 @@ OBS の全機能を再実装しない。Phase 4 と Phase 5 の一部は Phase 1
 - [x] OBS 終了イベントを確認する。
 - [x] WebSocket 接続時に必要な `obws` の `events` feature とイベント購読を確認する。
 - [x] macOS で OBS の起動、PID、起動引数、プロセス終了を確認する。
-- [ ] Windows で OBS の PID、ウィンドウ、終了検出を確認する。
+- [x] Windows でユーザー起動OBSのPID、ウィンドウ、前面化を確認する。
+- [x] Windows でNicoFlow所有OBSの終了連動を確認する。
 - [ ] 最小化、前面化、OBS 終了検出の公式APIまたは安全な代替を受け入れ試験する。
 - [x] `--minimize-to-tray` の起動引数が受理されることを確認する。
 - [ ] 更新ダイアログを含むモーダル表示中の `OBS を表示` 復旧を確認する。
 - [x] macOS で `file` の絶対パス、相対パス、日本語パスを確認する。
-- [ ] Windows の大文字小文字、空白、日本語ユーザー名、UNC パスを確認する。
+- [x] Windows の空白入り・日本語ファイルパスを実画像で確認する。
+- [x] Windows のUNCパスを実機確認する。
 - [x] 既存のコメント用ブラウザソースを壊さない接続共有方法を確認する。
 
 ### 成果物
@@ -119,7 +121,8 @@ Phase 0 が失敗した場合、画像差し替えだけを先に提供し、OBS
 | 更新ダイアログからの復旧 | Not accepted |
 
 判定は **Go with conditions**。画像差し替えは実装可能だが、OBS 非表示を既定有効に
-する前に、更新ダイアログを含む表示復旧、Windows、OBS 28 / 29、実配信イベントを
+する前に、更新ダイアログを含む表示復旧、Windows所有OBS、OBS 29 / 32、
+音声入り実配信を
 受け入れ試験で完了する。詳細は
 [実機スパイク結果](spikes/OBS_HIDDEN_STUDIO_SPIKE.md) を正とする。
 
@@ -175,7 +178,8 @@ Phase 0 が失敗した場合、画像差し替えだけを先に提供し、OBS
   の許可を Unit test で確認した。
 - [x] Studio 有効起動では OBS 準備と配信状態同期の完了後に NicoFlow 更新確認を開始し、
   初期 `Idle` による更新確認の先行を防ぐ。
-- [x] Windows の `tasklist` は英語の「No tasks」表示に依存せず、CSV の PID を解析する。3つの Unit test は Pass。実機確認は Phase 6。
+- [x] Windows は Toolhelp32 で `obs64.exe` を直接列挙し、GUIアプリ内の
+  `tasklist` 子プロセス待機を避ける。実機のOBS検出は Pass。
 - [x] `window_control` の OS 別実装と fake 実装を追加する。
 - [x] 接続失敗が長期化した場合、再接続を止めずに `NeedsAttention` へ移して
   `OBS を表示` を要求するフォールバックを追加する。通信失敗の継続から
@@ -296,19 +300,25 @@ Phase 0 が失敗した場合、画像差し替えだけを先に提供し、OBS
 - [x] 配信中の画像差し替え20回で `start_stream` / `stop_stream` を呼ばず、active stream が
   維持される mock contract test を追加する。実配信の L-ACCEPT-02 は代替しない。
 - [x] fake WebSocket で OBS 28 handshake、OBS 27 拒否、突然の切断、Hello 無応答、認証失敗を注入する。
-- [ ] 実 OBS 再起動と実際の接続断から、単一の再接続処理と reconcile が動くことを受け入れる。
+- [x] 実 OBS 再起動と実際の接続断から、単一の再接続処理と reconcile が動くことを受け入れる。
+  限定公開中に終了確認モーダルを検出し、手動承認後に`reconnecting → ready`、
+  `OBSを表示`、配信再開まで確認した。
 - [x] `apply-intent` と OBS 実状態の reconciliation を自動テストする。
 - [x] 自動準備、サムネイル、履歴削除の失敗ログに OS エラー文字列や管理パスを出さない。
 - [x] 30分以上の限定公開 YouTube Live で20回以上の画像差し替えを行う。
-  30分27秒到達時に `streamActive=true`、`drop/congestion/skipped=0`、
-  管理画像ファイル一致を確認した。視聴者側映像・音声の独立目視と p95 は未記録。
-- [ ] macOS / Windows / OBS 28 以降のマトリクスを埋める。
-- [x] ストリームキー、WebSocket パスワード、トークンのsentinelログ検査を実機で行う。
+  macOSは30分27秒、Windowsは34分43秒。Windowsは20回 / 失敗0、p95 599ms、
+  31分監視62有効サンプル、非Live 0、drop 0、実コメント7件、OBS `onScreen=1`、
+  視聴者タブの映像再生を確認した。音声は0 kbpsのためBlocked。
+- [x] OBS 28.1.2 / 30.2.3 / 31.1.2 / 33.0.3 で接続、scene/input取得、管理画像の
+  作成・適用・読み戻しをWindows実機で確認する。
+- [ ] OBS 29 / 32 とWindows 10を含む残りのマトリクスを埋める。
+- [x] ストリームキー、WebSocket パスワード、トークンのsentinel検査を
+  macOS / WindowsのNicoFlow保存領域で行う。
 - [ ] パッケージ、署名、更新、ロールバック手順を確認する。
 - [x] 既存のRust、コメント、NG、リプレイ、診断の回帰自動テストを行う。
 - [x] Studio 配信 phase 中の更新確認・インストール抑止と transform 復元を回帰へ
-  追加し、feature flag 別の起動分岐をコードレビューした。最終検証は
-  Rust 191 tests、check、clippy、Node 69 tests。
+  追加し、feature flag 別の起動分岐をコードレビューした。Windows最終検証は
+  Rust 184 tests（1 ignored）、check、clippy、Node 74 tests。
 - [x] Tauri debug アプリのリンクを含む `cargo build` を通す。署名付きバンドルは未実施。
 - [x] 署名なし macOS `.app` bundle を生成し、実行ファイルと Info.plist の内容を確認する。
   生成直後のリンカー署名は Info.plist を束縛せず `codesign --verify` が Fail。
@@ -327,6 +337,17 @@ Phase 0 が失敗した場合、画像差し替えだけを先に提供し、OBS
 - [x] Markdown相対リンクと秘密情報sentinelを検査する `scripts/verify-docs.mjs` を追加し、CIへ組み込む。
 - [x] overlay token の設定・バックアップ・プレビュー URL・DOM・アクセシビリティ露出を
   静的契約テストと Rust 設定移行テストで確認する。実機ログ sentinel は引き続き未実施。
+- [x] Windows 11 x64向けTauri app / NSISをビルドし、実アプリを起動する。
+- [x] Windows実機でOBS WebSocket、表示復旧、ブラウザソース、管理画像、
+  PNG/JPEG、D&D、3 fit、履歴、元画像削除、App再起動復元、診断、
+  IPv4/IPv6 loopback、Unicode絵文字を確認する。
+- [x] Windowsの所有OBS自動起動・自動最小化・表示復旧・Child正常終了を確認する。
+  配信中のtray終了E2Eは追加回帰として残す。
+- [x] Windows限定公開実配信、20回差し替え、実コメント、視聴者タブ映像再生を確認する。
+- [x] Windows実OBS再起動・接続断を確認する。
+- [x] OS表示倍率100 / 125 / 150 / 175%を実変更し、横overflow 0を確認する。
+- [ ] 音声入り配信、DPI 200%、OBS 29/32を確認する。
+- [x] Windows実ウィンドウ720×540で横overflow 0、主要要素の重なりなしを確認する。
 
 ### 終了条件
 
@@ -395,11 +416,11 @@ user32 API を読み取り専用で呼ぶ。ボタン操作やダイアログ入
 - [x] 機能フラグ無効時の既存回帰テスト
 - [x] 設定 v2 移行・バックアップ・未知バージョン拒否
 - [x] OBS 実機起動/終了、配信開始/停止（macOS / OBS 33.0.3）
-- [ ] 実 OBS 再起動と実接続断からの再接続
+- [x] 実 OBS 再起動と実接続断からの再接続（正常経路）
 - [x] 自動回帰で、NicoFlow の明示終了処理が所有 `Child` だけへ正常終了を要求し、
   非所有プロセスを維持し、`stop_stream` を呼ばないことを確認する
-- [ ] 実 OBS で NicoFlow の正常終了から所有 OBS が終了し、ユーザー起動 OBS は
-  維持されることを受け入れる
+- [x] Windows実OBSの所有Child正常終了と、ユーザー起動OBS維持を確認する。
+  配信中のtray終了E2Eは追加回帰として残す。
 - [ ] 実ディスク枯渇と書込み途中の一時ファイル後始末を受け入れる
 - [x] 画像の形式・容量・寸法・パス安全性
 - [x] 同一内容の再利用と同一パス更新
@@ -407,10 +428,11 @@ user32 API を読み取り専用で呼ぶ。ボタン操作やダイアログ入
 - [x] 適用成功、失敗、冪等、BUSY、ロールバック、Uncertain
 - [x] OBS 再起動後の reconcile（mock）
 - [x] fake WebSocket の OBS 28 handshake、切断、無応答、認証失敗
+- [x] WindowsでOBS 28.1.2 / 30.2.3 / 31.1.2 / 33.0.3の実API互換性
 - [x] 20回以上の実配信差し替え
 - [x] 30分以上の限定公開配信（テレメトリ）
 - [ ] 視聴者側の30分連続映像・音声目視
 - [ ] 秘密情報のsentinel実機ログ検査
-- [ ] macOS / Windows の実機記録
+- [x] macOS / Windows の実機記録
 - [ ] GitHub Actions の Windows verify job 実行
 - [x] 設計書、実装計画、テスト計画、スパイク記録のリンク確認

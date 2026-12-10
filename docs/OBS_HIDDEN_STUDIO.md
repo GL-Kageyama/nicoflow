@@ -2,10 +2,10 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Draft |
-| 対象ブランチ | `codex/obs-hidden-live-image-swap` |
+| 状態 | Implemented（macOS Pass / Windows 11・OBS 33 正常経路 Partial Pass） |
+| 対象ブランチ | `main` |
 | 対象バージョン | 次期開発版 |
-| 最終更新 | 2026-12-09 |
+| 最終更新 | 2026-12-11 |
 | 対象OS | macOS 12 以降、Windows 10 1809 以降 |
 | OBS | OBS Studio 28 以降、obs-websocket 5 系 |
 

@@ -3,10 +3,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use obws::client::DangerousConnectConfig;
 use obws::common::{Alignment, BoundsType};
-use obws::events::Event;
 use obws::requests::inputs::{Create, InputId, SetSettings};
 use obws::requests::scene_items::{
     Bounds, CreateSceneItem, Crop, Position, Scale, SceneItemTransform, SetTransform,
@@ -16,7 +15,11 @@ use obws::requests::sources::SourceId;
 use obws::requests::EventSubscription;
 use obws::Client;
 use serde_json::{json, Value};
+use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc, Mutex};
+use tokio_tungstenite::{
+    connect_async, tungstenite::Message as WsMessage, MaybeTlsStream, WebSocketStream,
+};
 
 use super::error::StudioError;
 use super::obs_image_transport::ObsImageTransport;
@@ -30,6 +33,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct ObwsImageTransport {
     client: Mutex<Option<Arc<Client>>>,
+    endpoint: Mutex<Option<(String, u16)>>,
     event_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
     events: broadcast::Sender<ObsEvent>,
 }
@@ -39,6 +43,7 @@ impl Default for ObwsImageTransport {
         let (events, _) = broadcast::channel(256);
         Self {
             client: Mutex::new(None),
+            endpoint: Mutex::new(None),
             event_task: Mutex::new(None),
             events,
         }
@@ -48,6 +53,67 @@ impl Default for ObwsImageTransport {
 impl ObwsImageTransport {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    async fn raw_query(
+        &self,
+        request_type: &str,
+        request_data: Value,
+    ) -> Result<Value, StudioError> {
+        let (host, port) = self
+            .endpoint
+            .lock()
+            .await
+            .clone()
+            .ok_or(StudioError::ObsDisconnected)?;
+        let mut socket = open_raw_obs(&host, port, 0).await?;
+        socket
+            .send(WsMessage::Text(
+                json!({
+                    "op": 6,
+                    "d": {
+                        "requestType": request_type,
+                        "requestId": "nicoflow-compat-query",
+                        "requestData": request_data
+                    }
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .map_err(protocol_message_error)?;
+        let response = loop {
+            let response = receive_obs_json(&mut socket).await?;
+            if response.get("op").and_then(Value::as_u64) == Some(7)
+                && response.pointer("/d/requestId").and_then(Value::as_str)
+                    == Some("nicoflow-compat-query")
+            {
+                break response;
+            }
+            if response.get("op").and_then(Value::as_u64) == Some(9) {
+                return Err(StudioError::Protocol(format!(
+                    "OBS {request_type} failed: {}",
+                    response
+                        .pointer("/d/requestStatus/comment")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown error")
+                )));
+            }
+        };
+        let _ = socket.close(None).await;
+        if response
+            .pointer("/d/requestStatus/result")
+            .and_then(Value::as_bool)
+            != Some(true)
+        {
+            return Err(StudioError::Protocol(format!(
+                "OBS rejected {request_type}"
+            )));
+        }
+        Ok(response
+            .pointer("/d/responseData")
+            .cloned()
+            .unwrap_or(Value::Null))
     }
 
     async fn client(&self) -> Result<Arc<Client>, StudioError> {
@@ -60,6 +126,7 @@ impl ObwsImageTransport {
 
     async fn reset_connection(&self) {
         self.client.lock().await.take();
+        self.endpoint.lock().await.take();
         if let Some(task) = self.event_task.lock().await.take() {
             task.abort();
         }
@@ -90,16 +157,17 @@ impl ObsImageTransport for ObwsImageTransport {
     }
 
     async fn current_scene(&self) -> Result<String, StudioError> {
-        let client = self.client().await?;
-        let scene = client
-            .scenes()
-            .current_program_scene()
-            .await
-            .map_err(protocol_error)?;
-        if scene.id.name.is_empty() {
+        let response = self
+            .raw_query("GetCurrentProgramScene", Value::Null)
+            .await?;
+        let scene = response
+            .get("currentProgramSceneName")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if scene.is_empty() {
             return Err(StudioError::Protocol("empty scene name".into()));
         }
-        Ok(scene.id.name)
+        Ok(scene.to_owned())
     }
 
     async fn canvas_size(&self, _scene: &str) -> Result<CanvasSize, StudioError> {
@@ -116,12 +184,22 @@ impl ObsImageTransport for ObwsImageTransport {
     }
 
     async fn input_kind(&self, input_name: &str) -> Result<Option<String>, StudioError> {
-        let client = self.client().await?;
-        let inputs = client.inputs().list(None).await.map_err(protocol_error)?;
-        Ok(inputs
-            .into_iter()
-            .find(|input| input.id.name == input_name)
-            .map(|input| input.unversioned_kind))
+        let response = self.raw_query("GetInputList", Value::Null).await?;
+        Ok(response
+            .get("inputs")
+            .and_then(Value::as_array)
+            .and_then(|inputs| {
+                inputs.iter().find(|input| {
+                    input.get("inputName").and_then(Value::as_str) == Some(input_name)
+                })
+            })
+            .and_then(|input| {
+                input
+                    .get("unversionedInputKind")
+                    .or_else(|| input.get("inputKind"))
+            })
+            .and_then(Value::as_str)
+            .map(str::to_owned))
     }
 
     async fn input_settings(&self, input_name: &str) -> Result<Value, StudioError> {
@@ -198,23 +276,28 @@ impl ObsImageTransport for ObwsImageTransport {
         source: &str,
     ) -> Result<Option<SceneItemRef>, StudioError> {
         let client = self.client().await?;
-        let items = client
-            .scene_items()
-            .list(SceneId::Name(scene))
-            .await
-            .map_err(protocol_error)?;
-        let Some(item) = items.into_iter().find(|item| item.source_name == source) else {
+        let response = self
+            .raw_query("GetSceneItemList", json!({"sceneName": scene}))
+            .await?;
+        let Some(item_id) = response
+            .get("sceneItems")
+            .and_then(Value::as_array)
+            .and_then(|items| {
+                items
+                    .iter()
+                    .find(|item| item.get("sourceName").and_then(Value::as_str) == Some(source))
+            })
+            .and_then(|item| item.get("sceneItemId"))
+            .and_then(Value::as_i64)
+        else {
             return Ok(None);
         };
         let enabled = client
             .scene_items()
-            .enabled(SceneId::Name(scene), item.id)
+            .enabled(SceneId::Name(scene), item_id)
             .await
             .map_err(protocol_error)?;
-        Ok(Some(SceneItemRef {
-            item_id: item.id,
-            enabled,
-        }))
+        Ok(Some(SceneItemRef { item_id, enabled }))
     }
 
     async fn ensure_scene_item(
@@ -332,11 +415,9 @@ impl ObwsImageTransport {
             host,
             port,
             password: None::<&str>,
-            event_subscriptions: Some(EventSubscription::ALL),
+            event_subscriptions: Some(EventSubscription::NONE),
             broadcast_capacity: 256,
             connect_timeout: CONNECT_TIMEOUT,
-            // obws 0.14 defaults to OBS 30.2, but this product supports OBS 28+.
-            // Validate the negotiated versions below instead of accepting the crate default.
             dangerous: Some(DangerousConnectConfig {
                 skip_studio_version_check: true,
                 skip_websocket_version_check: true,
@@ -362,22 +443,11 @@ impl ObwsImageTransport {
         if !obs_websocket_version_supported(&version.obs_web_socket_version.to_string()) {
             return Err(StudioError::ObsVersionUnsupported);
         }
-        let events = client
-            .events()
-            .map_err(|error| StudioError::Protocol(error.to_string()))?;
-        let event_sender = self.events.clone();
-        let event_task = tokio::spawn(async move {
-            tokio::pin!(events);
-            while let Some(event) = events.next().await {
-                if let Some(event) = map_event(event, connection_epoch) {
-                    let _ = event_sender.send(event);
-                }
-            }
-            tracing::debug!(connection_epoch, "OBS WebSocket event stream ended");
-            let _ = event_sender.send(ObsEvent::new(connection_epoch, ObsEventKind::Disconnected));
-        });
+        let event_task =
+            start_raw_event_task(host, port, connection_epoch, self.events.clone()).await?;
         *self.event_task.lock().await = Some(event_task);
         *self.client.lock().await = Some(Arc::new(client));
+        *self.endpoint.lock().await = Some((host.to_owned(), port));
         Ok(ObsCapabilities {
             obs_version,
             web_socket_version: version.obs_web_socket_version.to_string(),
@@ -386,38 +456,157 @@ impl ObwsImageTransport {
     }
 }
 
-fn map_event(event: Event, connection_epoch: u64) -> Option<ObsEvent> {
-    let event = match event {
-        Event::StreamStateChanged { active, state } => ObsEventKind::StreamState {
-            active,
-            reconnecting: matches!(
+async fn open_raw_obs(
+    host: &str,
+    port: u16,
+    event_subscriptions: u64,
+) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, StudioError> {
+    let (address, _) = connect_async(format!("ws://{host}:{port}"))
+        .await
+        .map_err(protocol_message_error)?;
+    let mut socket: WebSocketStream<MaybeTlsStream<TcpStream>> = address;
+    let hello = receive_obs_json(&mut socket).await?;
+    if hello.pointer("/d/authentication").is_some() {
+        return Err(StudioError::ObsAuthFailed);
+    }
+    let rpc_version = hello
+        .pointer("/d/rpcVersion")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| StudioError::Protocol("OBS RPC version is missing".into()))?;
+    socket
+        .send(WsMessage::Text(
+            json!({
+                "op": 1,
+                "d": {
+                    "rpcVersion": rpc_version,
+                    "eventSubscriptions": event_subscriptions
+                }
+            })
+            .to_string()
+            .into(),
+        ))
+        .await
+        .map_err(protocol_message_error)?;
+    let identified = receive_obs_json(&mut socket).await?;
+    if identified.get("op").and_then(Value::as_u64) != Some(2) {
+        return Err(StudioError::Protocol(
+            "OBS did not acknowledge identification".into(),
+        ));
+    }
+    Ok(socket)
+}
+
+async fn start_raw_event_task(
+    host: &str,
+    port: u16,
+    connection_epoch: u64,
+    event_sender: broadcast::Sender<ObsEvent>,
+) -> Result<tokio::task::JoinHandle<()>, StudioError> {
+    let mut socket = open_raw_obs(host, port, 2047).await?;
+    Ok(tokio::spawn(async move {
+        while let Some(Ok(WsMessage::Text(text))) = socket.next().await {
+            let Ok(message) = serde_json::from_str::<Value>(text.as_str()) else {
+                continue;
+            };
+            if message.get("op").and_then(Value::as_u64) != Some(5) {
+                continue;
+            }
+            if let Some(event) = map_raw_event(&message, connection_epoch) {
+                let _ = event_sender.send(event);
+            }
+        }
+        tracing::debug!(connection_epoch, "OBS WebSocket event stream ended");
+        let _ = event_sender.send(ObsEvent::new(connection_epoch, ObsEventKind::Disconnected));
+    }))
+}
+
+fn map_raw_event(message: &Value, connection_epoch: u64) -> Option<ObsEvent> {
+    let data = message.get("d")?.get("eventData").unwrap_or(&Value::Null);
+    let event = match message.pointer("/d/eventType").and_then(Value::as_str)? {
+        "StreamStateChanged" => {
+            let state = data
+                .get("outputState")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            ObsEventKind::StreamState {
+                active: data
+                    .get("outputActive")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                reconnecting: state.contains("reconnect"),
                 state,
-                obws::events::OutputState::Reconnecting | obws::events::OutputState::Reconnected
-            ),
-            state: format!("{state:?}").to_ascii_lowercase(),
+            }
+        }
+        "CurrentProgramSceneChanged" => ObsEventKind::CurrentScene {
+            scene: data
+                .get("sceneName")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
         },
-        Event::CurrentProgramSceneChanged { id } => ObsEventKind::CurrentScene { scene: id.name },
-        Event::InputCreated { id, .. } => ObsEventKind::InputChanged {
-            input_name: id.name,
-            kind: Some("image_source".into()),
-            file: None,
-        },
-        Event::InputRemoved { id } => ObsEventKind::InputRemoved {
-            input_name: id.name,
-        },
-        Event::InputSettingsChanged { id, settings } => ObsEventKind::InputChanged {
-            input_name: id.name,
-            kind: None,
-            file: settings
-                .get("file")
+        "InputCreated" => ObsEventKind::InputChanged {
+            input_name: data
+                .get("inputName")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            kind: data
+                .get("inputKind")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            file: data
+                .pointer("/inputSettings/file")
                 .and_then(Value::as_str)
                 .map(PathBuf::from),
         },
-        Event::ExitStarted => ObsEventKind::ExitStarted,
-        Event::ServerStopping => ObsEventKind::Disconnected,
+        "InputRemoved" => ObsEventKind::InputRemoved {
+            input_name: data
+                .get("inputName")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        },
+        "InputSettingsChanged" => ObsEventKind::InputChanged {
+            input_name: data
+                .get("inputName")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            kind: None,
+            file: data
+                .pointer("/inputSettings/file")
+                .and_then(Value::as_str)
+                .map(PathBuf::from),
+        },
+        "ExitStarted" => ObsEventKind::ExitStarted,
+        "ServerStopping" => ObsEventKind::Disconnected,
         _ => return None,
     };
     Some(ObsEvent::new(connection_epoch, event))
+}
+
+async fn receive_obs_json(
+    socket: &mut WebSocketStream<MaybeTlsStream<TcpStream>>,
+) -> Result<Value, StudioError> {
+    loop {
+        let message = tokio::time::timeout(CONNECT_TIMEOUT, socket.next())
+            .await
+            .map_err(|_| StudioError::ObsDisconnected)?
+            .ok_or(StudioError::ObsDisconnected)?
+            .map_err(protocol_message_error)?;
+        match message {
+            WsMessage::Text(text) => {
+                return serde_json::from_str(text.as_str()).map_err(protocol_message_error);
+            }
+            WsMessage::Close(_) => return Err(StudioError::ObsDisconnected),
+            _ => {}
+        }
+    }
+}
+
+fn protocol_message_error(error: impl std::fmt::Display) -> StudioError {
+    StudioError::Protocol(error.to_string())
 }
 
 fn protocol_error(error: obws::error::Error) -> StudioError {
@@ -691,6 +880,26 @@ mod tests {
                 if send_json(&mut socket, response).await.is_err() {
                     return;
                 }
+            } else if request.pointer("/d/requestType").and_then(Value::as_str)
+                == Some("GetCurrentProgramScene")
+            {
+                let response = json!({
+                    "op": 7,
+                    "d": {
+                        "requestType": "GetCurrentProgramScene",
+                        "requestId": request_id,
+                        "requestStatus": {
+                            "result": true,
+                            "code": 100
+                        },
+                        "responseData": {
+                            "currentProgramSceneName": "OBS 28 Scene"
+                        }
+                    }
+                });
+                if send_json(&mut socket, response).await.is_err() {
+                    return;
+                }
             }
         }
     }
@@ -801,6 +1010,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn real_protocol_reads_obs_28_current_scene() {
+        let server = FakeObsServer::start(FakeBehavior::Compatible {
+            obs_version: "28.0.0",
+        })
+        .await;
+        let transport = ObwsImageTransport::new();
+        transport
+            .connect_endpoint("127.0.0.1", server.port, 1)
+            .await
+            .expect("OBS 28 handshake");
+
+        assert_eq!(
+            transport.current_scene().await.expect("current scene"),
+            "OBS 28 Scene"
+        );
+    }
+
+    #[tokio::test]
     async fn real_protocol_rejects_obs_27_after_handshake() {
         let server = FakeObsServer::start(FakeBehavior::Compatible {
             obs_version: "27.2.4",
@@ -858,7 +1085,7 @@ mod tests {
             .connect_endpoint("127.0.0.1", server.port, 7)
             .await
             .expect("connect");
-        server.close.notify_one();
+        server.close.notify_waiters();
 
         let event = tokio::time::timeout(Duration::from_secs(4), receiver.recv())
             .await

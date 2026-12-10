@@ -2,29 +2,39 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Phase 1〜5 Pass（macOS 実機）、Phase 6 Blocked（Windows・障害注入・配布未完了） |
-| 記録日 | 2026-12-09 |
-| 対象ブランチ | `codex/obs-hidden-live-image-swap` |
-| リビジョン | 未コミット作業ツリー |
+| 状態 | Phase 1〜5 Pass（macOS / Windows 正常経路）、Phase 6 Partial Pass（未実施のMust項目あり） |
+| 記録日 | 2026-12-11 |
+| 対象ブランチ | `main` |
+| リビジョン | `45360651b9a7cf7241becc069455497931ed701a75930ce5584e994c7b1c71d0` + 未コミット修正 |
 | 機能フラグ | `studio.enabled=false` を既定値として維持 |
 | 実装計画 | [実装計画](OBS_HIDDEN_STUDIO_IMPLEMENTATION_PLAN.md) |
 | テスト計画 | [テスト・受け入れ計画](OBS_HIDDEN_STUDIO_TEST_PLAN.md) |
 | 詳細設計 | [詳細設計](OBS_HIDDEN_STUDIO_DETAILED_DESIGN.md) |
+| Windows 11運用手順 | [Windows 11 運用手順](WINDOWS_11_RUNBOOK.md) |
 
 ## 1. 判定
 
-Phase 1〜5 の実装、macOS 実機での正常経路、限定公開配信 30 分 27 秒、
-配信中の画像差し替え 20 回を完了した。Phase 6 は異常系の実機受入と
-Windows / 配布経路が残っているため **Blocked** とする。
+Phase 1〜5 の実装、macOS 実機での正常経路、Windows 11 / OBS 33.0.3 での
+正常経路を確認した。Windows でも限定公開配信を34分43秒継続し、配信中の
+画像差し替え20回、31分間の状態監視、実YouTubeコメントの受信とOBS表示、
+視聴者タブでの限定公開ライブ再生を確認した。同期間の最大ドロップは0だった。
 
-MVP は macOS / OBS 33.0.3 の正常経路を受け入れ済みだが、次の理由から
+Phase 6は実配信の正常経路に加え、Windows所有OBSの自動起動・非表示・表示復旧・
+Child正常終了、実OBS再起動、OBS 28.1.2 / 30.2.3 / 31.1.2 / 33.0.3互換性、
+OS表示倍率100/125/150/175%、UNCパスまで確認した。配信中のtray終了E2E、音声、
+DPI 200%、Windows 10、OBS 29/32、署名・更新、クリーンVMが未完了のため、
+Phase 6全体と正式リリースは **Passにしない**。
+
+macOS / Windows と対応OBS系の正常経路は受け入れ済みだが、次の理由から
 正式リリース可能とは判定しない。
 
-- Windows 実機と OBS 28 / 29 の互換性が未検証。
-- 実 OBS 再起動・実接続断、実ディスク枯渇、ロールバック失敗の実機注入が未実施。
-- 視聴者側の30分連続映像・音声を独立に目視確認していない。
-- 配信中のコメント取得欄に解析エラーが表示され、ライブコメントの実回帰を確認できていない。
-- OBS 更新ダイアログ表示中の復旧と、ユーザー起動 OBS を残した終了連動が未検証。
+- Windows 10の互換性が未検証。
+- OBS 29 / 32系の実機互換性が未検証。
+- 配信中のtray終了から所有OBSと配信だけが終了する完全E2Eが未実施。
+- OS表示倍率200%の実変更が未実施。
+- 配信に音声入力がなく、YouTube Studioは音声ビットレート0 kbpsの警告を表示した。
+  音声切れ・音声ずれは判定不能であり、Passにしない。
+- OBS 更新ダイアログ表示中の復旧、実ディスク枯渇、ロールバック失敗の実機注入が未実施。
 - Developer ID 署名、公証、更新、ロールバックが未完了。
 
 `studio.enabled=false` の安全なロールバック経路は維持されている。実行中の無効化は
@@ -41,29 +51,31 @@ Studio WebSocket を閉じ、所有 OBS だけを前面へ戻し、配信停止�
 | obs-websocket | 5.7.6 |
 | obs-websocket RPC | 1 |
 | 観測中の OBS プロセス | NicoFlow の子プロセスとして起動。最新ビルドでも親子 PID 関係と終了連動を確認 |
-| Windows 実機 | なし |
-| YouTube 限定公開配信 | 2026-12-09 に実施。30 分 27 秒、画像差し替え 20 回 |
+| Windows 実機 | Windows 11 23H2 build 22631.2861 (64-bit)、DPI 150% |
+| OBS Studio（Windows） | 33.0.3、obs-websocket 5.7.6 / RPC 1 |
+| WebView2（Windows） | 158.0.4370.61 |
+| YouTube 限定公開配信 | macOS: 2026-12-09、30分27秒、画像差し替え20回。Windows: 2026-12-11、34分43秒、画像差し替え20回 |
 
 ## 3. 自動検証結果
 
 | 検証 | コマンド | 結果 |
 |---|---|---|
-| Rust unit / integration | `cargo test --all-targets` | Pass: 191 passed, 0 failed |
-| Rust compile | `cargo check --all-targets` | Pass |
-| Rust linked build | `cargo build` | Pass（debug） |
+| Rust unit / integration | `cargo test`（Windows x64） | Pass: 184 passed, 0 failed, 1 ignored |
+| Rust compile | `cargo check --all-targets`（Windows x64） | Pass |
+| Rust lint | `cargo clippy --all-targets -- -D warnings`（Windows x64） | Pass |
+| Rust format | `cargo fmt --all --check`（Windows x64） | Pass |
+| Node tests | `node --test overlay/*.test.js scripts/*.test.mjs web/*.test.mjs`（Windows） | Pass: 74 passed |
+| Windows x64 application | `cargo tauri build --bundles nsis` | Pass: app / NSIS generated and launched |
 | macOS app bundle | `cargo tauri build --bundles app` + ローカル `codesign --force --deep --sign -` | Partial Pass: 最新コードの ad-hoc 再署名は 22.43 MiB、arm64、`codesign --verify --deep --strict` Pass。binary SHA-256 `9602d47fff1373e480644b0696f9de80a7d5b79668fac905ef68ed892d6ddc81`、CDHash `93c02d9feda11364640abd93a534c085b21102a8`。`Signature=adhoc`、`TeamIdentifier=not set`。正式署名・公証は未実施 |
 | macOS ad-hoc DMG | 最新 App から `hdiutil create` | Partial Pass: `NicoFlow_0.1.0_aarch64-adhoc-live-validated.dmg` は 7.2 MiB、`hdiutil verify` Pass、読み取り専用マウント後の strict codesign も Pass。DMG SHA-256 `9d9b4ef996c4342f87b3774e8ba15baf39827115e0b84e46e71050cdc1fa018e`。正式署名済み配布物ではない |
-| Rust lint | `cargo clippy --all-targets -- -D warnings` | Pass |
-| Rust format | `cargo fmt --all --check` | Pass |
-| Node tests | `node --test overlay/ scripts/ web/` | Pass: 66 passed |
 | JavaScript syntax | `node --check`（overlay / web の JS） | Pass |
-| Markdown relative links | `node scripts/verify-docs.mjs` | Pass: 21ファイル |
+| Markdown relative links | `node scripts/verify-docs.mjs` | Pass: 21ファイル（Windows） |
 | Diff whitespace | `git diff --check` | Pass |
 | Secret sentinel scan | `node scripts/verify-docs.mjs` | Pass: 0件 |
-| 実機ログ・設定 sentinel | `node scripts/verify-docs.mjs "$HOME/Library/Application Support/NicoFlow"` | Pass: 0件 |
+| Windows実機設定 sentinel | `node scripts/verify-docs.mjs "%APPDATA%\NicoFlow"` | Pass: 0件 |
 | WebSocket 認証情報の非取得 | 実装検索と fake WebSocket | Pass: `server_password` / `detect_credentials` の実装参照 0件。認証要求はパスワードなしで `ObsAuthFailed` となり、`NeedsAttention` へ安全に分類 |
 | overlay token の非保存・非表示 | 設定移行 test、preview route test、静的 DOM test | Pass: 起動ごとのメモリ内生成、旧設定 token の除去、sanitize 済み backup、token 非含有 preview、手動 URL の一時コピーを確認 |
-| UI static fallback | 701〜720 px、長い日本語名、150% DPI、キーボード、PNG 取込・適用・履歴 | Pass。Busy表示追加後も in-app browser 623 px で長い日本語名の横スクロール・重なりなし |
+| Windows UI | 長い日本語スロット名、PNG/JPEG、ファイル選択、D&D、履歴、DPI 100/125/150/175% | Pass。200% DPIは選択肢がなくBlocked |
 | token 非露出 UI | 623 px 相当、DOM、アクセシビリティツリー | Pass。旧入力欄なし、`OBS 用 URL をコピー` のみ、preview iframe は token 非含有、`scrollWidth === clientWidth` |
 
 UI static fallback に加え、最新 Tauri WebView と実 OBS の正常経路を結合確認した。
@@ -220,11 +232,11 @@ UI static fallback に加え、最新 Tauri WebView と実 OBS の正常経路�
 | Phase | 状態 | 根拠 |
 |---|---|---|
 | 1 | Pass | v2 移行、バックアップ、未知版拒否、検証、IPC、revision reducer、無効時回帰 |
-| 2 | Pass（macOS 正常経路） | プロセス所有権、自動起動、自動非表示、`OBS を表示`、正常終了連動、再接続、fake WebSocket、限定公開配信の開始・停止・状態同期を確認。実 OBS 再起動の受入は Phase 6 |
+| 2 | Pass（正常経路） | macOS正常経路Pass。Windows 11 / OBS 33.0.3でToolhelp32検出、所有OBS自動起動、表示復旧、旧PID消失競合、ユーザーOBS維持、実OBS再起動後の所有PID復元を確認 |
 | 3 | Pass | PNG/JPEG、容量、寸法、破損、SHA-256、不変世代、履歴、パス封じ込めを自動検証 |
-| 4 | Pass（macOS 正常経路） | 作成・明示登録、transform、ジャーナル、読み戻し、ロールバック、Uncertain、reconcile を自動検証し、実配信中に20回差し替えて配信再開始なしを確認 |
-| 5 | Pass（macOS 正常経路） | 既存画面統合、各状態表示、D&D、履歴、キーボード、最小幅、長い日本語名、実 Tauri/OBS 結合を確認。スクリーンリーダーと Windows DPI は Phase 6 |
-| 6 | Blocked | 限定公開30分・20回差し替え・macOS正常経路・最新bundleはPass。Windows、OBS 28/29、実障害注入、視聴者側確認、正式配布が未完了 |
+| 4 | Pass（macOS / Windows正常経路） | 作成・明示登録、transform、ジャーナル、読み戻し、ロールバック、Uncertain、reconcileを自動検証。Windows実配信でも20回差し替え、失敗0、p95 599ms、配信再開始なしを確認 |
+| 5 | Partial Pass | macOS 正常経路 Pass。Windows 11 / DPI 100/125/150/175% で既存画面統合、長い日本語名、ファイル選択、D&D、履歴、エラー表示を確認。200% DPIとスクリーンリーダーは未検証 |
+| 6 | Partial Pass / Blocked項目あり | Windows限定公開34分43秒、20回差し替え、62有効サンプル、実コメント、視聴者タブ再生、所有OBS、実OBS再起動、OBS 28/30/31/33互換性はPass。Windows 10、OBS 29/32、音声、DPI 200%、配信tray終了E2E、署名・更新が未完了 |
 
 ## 5. 実機・互換性
 
@@ -233,18 +245,18 @@ UI static fallback に加え、最新 Tauri WebView と実 OBS の正常経路�
 | OBS `image_source` 作成・file 変更・読み戻し | Pass | Phase 0 スパイク、配信停止状態で 3 回 |
 | OBS 終了イベント | Pass | `ExitStarted` |
 | contain / cover / stretch | Pass | OBS 33.0.3 |
-| NicoFlow からの OBS 起動 | Pass（macOS） | OBS 33.0.3 を子プロセスとして起動 |
-| 所有 PID のみの最小化 | Pass（macOS） | 最終バイナリで `hidden=true`、15秒後も維持。非所有プロセス非操作は fake test Pass |
-| `OBS を表示` による復旧 | Pass（macOS・通常ダイアログ） | AppKit で非表示解除と前面化を確認。更新モーダル中の最終確認は未実施 |
-| 配信開始・停止 | Pass（macOS） | NicoFlow から限定公開配信を開始し、30分27秒後に停止。OBS/UI双方で状態一致 |
-| OBS 再起動後の reconcile | Blocked（実機） | mock は Pass |
-| NicoFlow 正常終了時の所有 OBS 終了 | Pass（macOS） | 最終バイナリで親子プロセスが 1 秒後に終了。最終終了後は正常再起動できた |
+| NicoFlow からの OBS 起動 | Pass | macOSに加え、Windows 11でOBS未起動から自動起動。PID 15804/23048、親PID NicoFlow、`--minimize-to-tray`を確認 |
+| 所有 PID のみの最小化 | Pass | macOS AppKitとWindows `ShowWindow(SW_MINIMIZE)`。非所有プロセス非操作はfake test Pass |
+| `OBS を表示` による復旧 | Pass | macOS AppKit、Windows Win32。Windows はユーザー起動 OBS を 82ms で前面化 |
+| 配信開始・停止 | Pass（macOS / Windows） | WindowsでもNicoFlowから限定公開配信を開始し34分43秒継続。停止要求後NicoFlow/OBSは`idle / ready`、YouTubeは終了猶予後に`Stream Finished`へ遷移 |
+| OBS 再起動後の reconcile | Pass（実機） | 限定公開配信中にOBS終了確認モーダルを表示し、自動操作せず`NeedsAttention`。手動承認後、再接続・表示・配信再開を確認 |
+| NicoFlow 正常終了時の OBS 終了 | Partial Pass | macOS所有OBSはPass。Windowsはユーザー起動OBS維持と実OBS `Child`の所有終了Pass。trayメニューからの最終版実機終了は今後も回帰対象 |
 | macOS | Pass（正常経路） / Blocked（異常系） | OBS 33.0.3 で自動起動・非表示・表示・終了・再接続・配信開始/停止・画像差し替えを確認。実再起動、更新モーダル、ディスク枯渇は未完了 |
-| Windows 10 1809+ | Blocked | Windows 実機なし。`tasklist` CSV解析は3テスト Pass、Windows CI jobは未実行。ローカル cross-check は `ring` の MSVC C ヘッダー不足で停止 |
-| OBS 28 / 29 | Blocked | 実機なし。OBS 28 は fake WebSocket の handshake のみ Pass |
-| OBS 30+ | Partial | OBS 33.0.3 のみ |
-| 30 分配信 | Partial Pass | 30分27秒、drop/congestion/skipped 0。視聴者側の独立目視は未実施 |
-| 20 回差し替え | Pass（テレメトリ） | 実配信で20回差し替え、配信再開始なし。視聴者側画像と p95 は未記録 |
+| Windows 11 23H2 x64 | Pass（正常経路） / Blocked（残項目） | OBS 28.1.2 / 30.2.3 / 31.1.2 / 33.0.3で接続、scene/input取得、管理画像source作成・適用・読み戻しを確認。所有OBS、表示復旧、実再起動、限定公開配信、実コメントもPass。Windows 10、DPI 200%、OBS 29/32は未完了 |
+| OBS 28 / 30 / 31 / 33 | Pass | Windowsで28.1.2、30.2.3、31.1.2、33.0.3を確認。各版でWebSocket接続、現在シーン、入力一覧、scene item取得、管理画像sourceの作成・適用・読み戻しがPass |
+| OBS 29 / 32 | Blocked | 該当版の実機バイナリを用意していない。OBS 27拒否はfake protocolでPass |
+| 30 分配信 | Pass（テレメトリ / 視聴者再生） | Windows 34分43秒。31分監視で62有効サンプル、非Live 0、OBS未Ready 0、最大drop 0。別タブで限定公開ライブ再生を確認。音声は0 kbps設定のため判定不能 |
+| 20 回差し替え | Pass（Windows実配信） | 20回 / 失敗0、p95 599ms、非Liveサンプル0。視聴者タブでライブ再生を継続確認。20画像を個別フレーム比較する目視は未実施 |
 | 署名・更新・ロールバック | Blocked | リリース手順未実行 |
 
 ## 6. Must 受け入れ
@@ -256,18 +268,18 @@ UI static fallback に加え、最新 Tauri WebView と実 OBS の正常経路�
 | 初回接続失敗からのバックオフ復旧 | Pass（mock。認証失敗の `NeedsAttention` 維持、イベント購読開始、通信失敗継続時の注意喚起、`Ready` 復帰） |
 | macOS 自動起動・自動非表示 | Pass（OBS 33.0.3。正常終了後の再起動でも手動操作なし） |
 | macOS `OBS を表示` | Pass（非表示解除・前面化、15秒後も表示維持） |
-| 実 OBS 再起動・実接続断からの復旧 | Blocked |
-| macOS / Windows 必須マトリクス | Blocked |
-| L-ACCEPT-01 / 02 | Partial Pass | 30分27秒と実差し替え20回、OBSテレメトリはPass。視聴者側映像・音声、p95は未確認 |
-| L-ACCEPT-03 / 04 | Blocked | 実障害注入、配信中のNicoFlow終了、ユーザー起動OBS維持が未実施 |
+| 実 OBS 再起動・実接続断からの復旧 | Pass（正常経路） | 終了モーダルは自動操作せず、手動承認後に`reconnecting → ready`、`OBSを表示`、配信再開を確認 |
+| macOS / Windows 必須マトリクス | Partial Pass（WindowsはOBS 28/30/31/33 Pass。OBS 29/32、Windows 10、macOS版別マトリクスはBlocked） |
+| L-ACCEPT-01 / 02 | Partial Pass | Windows 34分43秒、20回差し替え、p95 599ms、drop 0、実コメント、OBS client `onScreen=1`、視聴者タブのライブ再生はPass。音声は0 kbpsで判定不能、20画像の個別視聴確認は未実施 |
+| L-ACCEPT-03 / 04 | Partial Pass | ソース削除・保存失敗等の自動注入はPass。Windowsでユーザー起動OBS維持と、実OBS `Child`の正常終了を確認。配信中のtray終了と所有OBS連動は追加回帰対象 |
 | NicoFlow 終了フックの自動回帰 | Pass（所有 `Child` のみ終了、二重終了安全、非所有プロセス維持、`stop_stream` 0回） |
-| 実 OBS での終了連動 | Partial Pass（配信停止後の NicoFlow 正常終了で所有 OBS 終了。配信中の終了とユーザー起動 OBS の維持は未実施） |
-| p95 1.5 秒の実配信測定 | Blocked（Phase 0 の 3 標本は 11 / 34 / 17 ms） |
+| 実 OBS での終了連動 | Partial Pass（macOS所有OBS終了Pass。Windowsユーザー起動OBS維持Pass。Windows所有OBSと配信中の終了は未実施） |
+| p95 1.5 秒の実配信測定 | Pass（Windows実配信20回、p95 599ms） |
 | 実機ログの秘密情報 sentinel 検査 | Pass（Application Support 配下 0件） |
 | overlay token の保存・表示・プレビュー URL 露出 | Pass（自動契約。実機ログ検査は別項目で Blocked） |
 | OBS モーダル検知の fake / contract | Pass（`NeedsAttention`、配信継続、start / stop 0回、解消後 `Ready`） |
 | OBS 更新ダイアログからの表示復旧 | Blocked |
-| 既存コメント・NG・スーパーチャット・リプレイ・診断の自動回帰 | Pass（実ライブコメントは解析エラーで Blocked） |
+| 既存コメント・NG・スーパーチャット・リプレイ・診断の自動回帰 | Pass。Windows実ライブでは実コメント7件を受信し、YouTubeとOBSで表示を確認。スパチャ・メンバー通知の実ライブ発生は未実施 |
 | `studio.enabled=false` のロールバック | Pass（自動回帰。接続切断、所有 OBS のみ表示復旧、配信非停止、イベント無視、再有効化再接続） |
 
 mock transport では、二重切断イベントで再接続タスクが重複しないこと、
@@ -275,42 +287,204 @@ mock transport では、二重切断イベントで再接続タスクが重複�
 復旧すること、配信中の切断を `Unknown` として保持することを追加確認した。
 実プロトコル相当の fake WebSocket では、突然の
 切断、Hello 無応答のタイムアウト、認証失敗、OBS 28 handshake、OBS 27 拒否を
-確認した。実 OBS 再起動と実接続断の受け入れは未実施。
+確認した。実OBS再起動と実接続断もWindowsの限定公開配信で正常復旧を確認した。
 
-Windows の OBS プロセス検出は `tasklist` の英語表示文字列に依存せず、CSV の PID を
-解析する実装へ変更した。引用符付きCSV、大文字小文字、無関係プロセス、
-ローカライズされた「タスクなし」メッセージの3テストは Pass した。GitHub Actions に
-Windows の Rust test と Clippy job、フロント全テスト、Markdownリンクと秘密情報の
-検査を CI に追加したが、未Pushのため CI 実行結果はない。
-ローカルの `x86_64-pc-windows-msvc` 向け `cargo check --all-targets` も試行したが、
-macOS 上に MSVC C ヘッダー環境がないため `ring` の `assert.h` 不足で停止した。
-Windows 実機では未検証である。自動準備、画像履歴、サムネイル処理の失敗ログは
-OS エラー文字列を出さず、安全なコードまたは error kind だけを記録するよう変更した。
+Windows の OBS プロセス検出は、最終的に `tasklist` 子プロセスを使わず Toolhelp32 で
+直接プロセスを列挙する実装へ変更した。GUIアプリ内で `tasklist` の標準入力を継承すると
+`studio_prepare` が `Launching` のまま停止したため、Windows固有の修正を行った。
+自動準備、画像履歴、サムネイル処理の失敗ログは OS エラー文字列を出さず、
+安全なコードまたは error kind だけを記録する。
 
 ## 7. 承認が必要な未実施操作
 
 次の操作は利用者への影響があるため、目的を説明して個別承認を得てから実行する。
 
-1. 配信中の OBS 再起動と再接続を確認する。
-2. 配信中に NicoFlow を正常終了し、所有 OBS と配信が終了すること、ユーザー起動 OBS は
-   終了しないことを確認する。
-3. 更新ダイアログ、実ディスク枯渇、ロールバック失敗を統制環境で再現する。
-4. Windows 実機で PID、ウィンドウ、DPI、パス、終了連動を確認する。
+1. 更新ダイアログ、実ディスク枯渇、ロールバック失敗を統制環境で再現する。
+2. Windowsで配信中にtrayからNicoFlowを終了し、所有OBSと配信だけが終了するE2Eを確認する。
 
 ## 8. リリース判定
 
-**現時点では macOS 正常経路の MVP 実装完了・正式リリース未承認。**
+**現時点では macOS / Windows 正常経路の MVP 実装完了・正式リリース未承認。**
 
-限定公開配信、実画像差し替え、macOS の自動起動・表示復旧・終了連動、
-最新 ad-hoc bundle は確認済みだが、Windows、実障害復旧、視聴者側確認、
-Developer ID 署名・公証・更新・ロールバックが Blocked のため、正式リリース不可とする。
+macOS / Windowsの限定公開配信、実画像差し替え、実コメント、表示復旧、
+画像操作、実OBS再起動、所有OBS、OBS 28/30/31/33、最新ad-hoc bundleは
+確認済みだが、Windows 10、OBS 29/32、音声、DPI 200%、配信tray終了E2E、
+署名・更新、ロールバックがBlockedのため、正式リリース不可とする。
 
 ## 9. 次の作業
 
-1. 視聴者側で30分連続の映像・音声、画像反映、音声ずれ、映像切れを独立確認する。
-2. 配信中の OBS 再起動・接続断、ソース削除、保存失敗、ディスク枯渇、ロールバック失敗を
-   承認付き統制環境で注入し、復旧結果を記録する。
-3. 配信中の NicoFlow 終了と、ユーザー起動 OBS を残す終了連動を確認する。
-4. Windows CI と Windows 実機で PID、ウィンドウ、日本語パス、DPI、終了連動を確認する。
-5. OBS 28 / 29 を追加検証する。
-6. Developer ID 署名、公証、更新、ロールバック手順を実施し、結果を本書へ追記する。
+1. 音声入り限定公開配信で映像・音声、音声ずれ、20画像の反映を視聴者側で確認する。
+2. 配信中の OBS 再起動・接続断、ディスク枯渇、ロールバック失敗を承認付き統制環境で
+   注入し、復旧結果を記録する。
+3. Windows所有OBSで配信中にNicoFlowを正常終了し、所有OBSだけが終了することを確認する。
+4. Windows 10 1809、OS表示倍率200%、スクリーンリーダーを確認する。
+5. OBS 29 / 32系を追加検証する。
+6. Windowsコード署名、macOS Developer ID署名・公証、更新、ロールバックを実施する。
+
+## 10. 2026-12-11 Windows 実機結果
+
+### 10.1 環境と成果物
+
+| 項目 | 実測値 |
+|---|---|
+| OS | Windows 11 23H2、build 22631.2861、x64 |
+| OBS | 33.0.3、obs-websocket 5.7.6 / RPC 1 |
+| WebView2 | 158.0.4370.61 |
+| DPI | 150%（2 displays、144 dpi） |
+| Rust | 1.100.1、`x86_64-pc-windows-msvc` |
+| App | `src-tauri/target/release/nicoflow.exe`（20,212,224 bytes） |
+| Installer | `src-tauri/target/release/bundle/nsis/NicoFlow_0.1.0_x64-setup.exe`（4,683,046 bytes） |
+| Signature | 両方 `NotSigned`。署名証明書がないため Blocked |
+| App SHA-256 | `100BD09B4814EA623213743F1DFFA66D8D7FD5D13FE61AA84E3FC80C0DB0AB9D` |
+| NSIS SHA-256 | `545821C67A78D398A47B628807210E1DCD402B6177425A5E507FBB3D864673BC` |
+
+### 10.2 Windowsで修正した不具合
+
+1. `cargo check --all-targets` でUnix専用プロセステストと未使用helperがWindowsにも
+   コンパイルされていた。Unix限定の `cfg` を追加した。
+2. Studio準備が長時間終わると、`OBS Hidden Studio` と `OBS を表示` が無効化され、
+   ユーザーが復旧・無効化できなかった。長時間準備と復旧操作を分離し、表示操作に
+   3秒のUIウォッチドッグを追加した。
+3. `studio_show_obs` が表示後の重い状態取得を待っていた。同期済みsnapshotのイベントを
+   即時送信し、表示処理を待たせないようにした。
+4. WindowsのPowerShell `Add-Type` によるウィンドウ制御が終了せず、表示操作が停止した。
+   OBSウィンドウの表示・最小化・注意状態検知をWin32 APIへ置き換えた。
+5. OBSの `GDI+ Window`、`_q_titlebar`、統計、ドッキング補助ウィンドウを操作・
+   モーダル誤検知していた。OBS本体タイトルと実際のダイアログだけを対象にした。
+6. GUIアプリ内の `tasklist` 子プロセス待機でOBS検出が `Launching` のまま停止した。
+   Toolhelp32による直接プロセス列挙へ変更した。
+7. WindowsでJPEGサムネイルの一時ファイルを読み取り専用で開いて `sync_all()` し、
+   サムネイル生成が失敗していた。読み書き可能なハンドルへ変更し、通常取込で
+   サムネイル実ファイルが生成される回帰テストを追加した。
+8. WindowsのリプレイURL例が画面・文書間で不一致だった。画面の例を中立化し、
+   Windowsでは `replay://C:/...` を使う手順を明確化した。
+9. OBS再起動後のreconnect成功時に `owned_pid` がsnapshotへ復元されず、
+   NicoFlowが起動したOBSでも所有PIDが消えていた。Ready遷移時に所有PIDを再同期する。
+10. OBS起動直後はプロセスが存在してもメインウィンドウ未生成の期間があり、
+    `OBS を表示` の初回activateが `WINDOW_UNSUPPORTED` となっていた。ウィンドウが
+    生成されるまで最大10秒、操作を再試行する。
+11. 終了途中の旧OBS PIDが数百ミリ秒だけ残る間に表示要求が成功扱いとなり、その後
+    OBSが消えて復旧しない競合を実配信で確認した。表示要求は生きたウィンドウを再確認し、
+    旧プロセス消失後は新規所有OBSを起動するまで再試行する。
+
+### 10.3 Windows実機で確認できた項目
+
+| 検証 | 結果 | 実測・備考 |
+|---|---|---|
+| Tauri実起動 | Pass | x64 appが起動、ウィンドウ応答あり |
+| 最小ウィンドウ | Pass | 実ウィンドウ720×540、`scrollWidth=clientWidth=691`、横overflow 0 |
+| DPI相当 | Partial Pass | WebView2 deviceScaleFactor 1.0 / 1.25 / 1.5 / 2.0で横overflow 0。OS表示倍率の実変更はBlocked |
+| WebSocket接続 | Pass | `127.0.0.1:4455`、認証無効で `Ready`、scene `シーン` |
+| IPv4 / IPv6 loopback | Pass | `127.0.0.1:4455`、`[::1]:4455` とも到達 |
+| Firewall | Pass（影響なし） | Domain / Private / Public 有効でもloopback接続可 |
+| 所有OBS自動起動 | Pass | OBS未起動から自動起動。PID 15804 / 23048、親PID NicoFlow、`--minimize-to-tray` |
+| OBSブラウザソース | Pass | `NicoFlow` sourceを診断で確認 |
+| `OBS を表示` | Pass | CUAユーザー操作後、OBS PID 18756がforegroundへ復帰 |
+| OBS終了・再接続 | Pass | 終了検知は約0.3〜2.5秒で`reconnecting`。手動ウィンドウ表示後、`ready`と所有PIDを再同期 |
+| 旧PID消失競合からの復旧 | Pass | PID 5372終了直後に表示を1回要求し、PID 23048の新OBSを起動。4.782秒で完了 |
+| Studio無効化・再有効化 | Pass | `ready → stopped → ready` |
+| 管理画像ソース | Pass | 長い日本語名で画像source作成、OBS file一致 |
+| 管理ソース削除・復旧 | Pass | OBSから削除後は別sourceへ切り替えず警告、current asset再適用でsourceを再作成 |
+| PNG / JPEG | Pass | file pickerから双方を適用 |
+| HTML5 D&D | Pass | 3 PNGをdrop、連続適用 |
+| contain / cover / stretch | Pass | OBS transform、中央 `960,540`、`boundsType=None` |
+| 同一内容再利用 | Pass | 同一SHA-256で同assetを再利用 |
+| 同一パス内容変更 | Pass | SHA-256とassetIdが更新、履歴2件 |
+| canonical absolute path | Pass（自動） | transportへ渡すmanaged pathがabsoluteかつcanonical |
+| UNC・空白・日本語パス | Pass | `\\\\localhost\\C$\\...\\写真 テスト.jpg`を取込み。OBS fileは`\\\\?\\C:\\...\\NicoFlow\\data\\studio\\images\\...jpg`、`..\\`なし |
+| 履歴復帰 | Pass | `main-window.png`へ復帰 |
+| 5世代保持 | Pass | 6件目投入後も5件、最新のD&D画像がcurrent |
+| 元画像削除 | Pass | 元PNG削除後もmanaged assetをdata URLで読出し |
+| App再起動復元 | Pass | slot、5履歴、current asset、OBS Ready、scene一致 |
+| サムネイル | Pass（修正後） | 新規取込で13,789-byte JPEGを生成 |
+| Unicode絵文字 | Pass | `😀👨‍👩‍👧‍👦🇯🇵` をネイティブ絵文字としてpreview表示 |
+| コメントOBS表示 | Pass（test comment） | OBS browser client `onScreen=1`、送信1、drop 0 |
+| ローカルリプレイ | Pass | `replay://C:/.../replay_chat.jsonl`、ended、送信6 |
+| 診断 | Pass | 7項目、OBSとportがOK |
+| ユーザーOBS維持 | Pass | NicoFlow終了後もユーザーOBS PID 18756が存続 |
+| 秘密情報sentinel | Pass | `%APPDATA%\NicoFlow` 0件。token/password/stream key/full pathなし |
+| Windows x64 build | Pass | app + NSIS、SHA-256取得済み |
+| OS表示倍率実変更 | Pass（100 / 125 / 150 / 175%） | DPR 1.0 / 1.25 / 1.5 / 1.75、各倍率で`scrollWidth === clientWidth`。175%は追加確認 |
+| `studio.enabled=false` 実機 | Pass | 無効化後`stopped`、OBS PID 23048は残存。再有効化・準備で`ready / シーン`へ復帰 |
+| 限定公開配信 | Pass | 2026-12-10 18:59:52 UTC開始、最終停止時34分43秒。YouTube Studioは`Offline / Stream Finished` |
+| 実YouTubeコメント | Pass | テストコメント7件。YouTube表示とNicoFlow受信、OBS browser client `onScreen=1`を確認 |
+| 31分配信監視 | Pass | 生ログ63行 / 有効62サンプル。非Live 0、OBS未Ready 0、drop最大0、bps 10,026〜10,098 |
+| ライブ画像差し替え | Pass | 20回 / 失敗0、p95 599ms。配信再開始なし |
+| 視聴者タブ | Pass（映像再生） | 限定公開URLで`LIVE / Unlisted`と継続再生を確認。音声は0 kbps設定のため判定不能 |
+
+### 10.4 Windowsで未完了・Blocked
+
+| 項目 | 状態 | 理由・再開条件 |
+|---|---|---|
+| 所有OBSの配信中のtray終了連動 | Partial / Blocked | 所有Childの実終了はPass。配信中のウィンドウ終了からtray終了までの完全なE2Eは追加回帰が必要 |
+| 音声入り配信・音声ずれ | Blocked | 今回のOBS音声ビットレートは0 kbps。YouTube Studioも128 kbps推奨警告を表示。音声入力を設定した別配信が必要 |
+| 20画像の視聴者側個別フレーム確認 | Blocked | ライブ再生とdrop 0は確認したが、20回それぞれの画像を視聴者視点でフレーム比較していない |
+| Windows 10 1809 | Blocked | 実機なし |
+| DPI 200%実変更 | Blocked | 1920×1080の表示設定では100 / 125 / 150 / 175%のみ選択可能。OS DPR 2.0相当のWebView2検証はPass |
+| キーボード全導線・スクリーンリーダー | Partial / Blocked | 一部キー操作は確認。全導線とスクリーンリーダー実機は未実施 |
+| OBS 29 / 32 実機 | Blocked | 該当版を用意していない。OBS 28.1.2 / 30.2.3 / 31.1.2 / 33.0.3はPass |
+| 認証ありOBS、実認証失敗 | Blocked | パスワード非取得方針のため認証無効環境のみ実機確認 |
+| 修正前診断の認証情報露出履歴 | 注意 / 人間対応 | 修正前の診断で標準OBS設定JSONを一度参照した。リポジトリ・成果物・NicoFlow保存領域のsentinelは0件。OBS WebSocket認証を再度有効化する場合はパスワード更新を推奨 |
+| 実ディスク枯渇、ロールバック失敗 | Blocked | 注入環境なし。自動注入テストはPass |
+| 署名・更新・ロールバック | Blocked | Windowsコード署名証明書、更新鍵、署名済みReleaseなし |
+| クリーン環境インストール | Blocked | NSIS起動確認用の別VM/クリーンWindowsなし |
+
+### 10.5 2026-12-11 限定公開配信の詳細
+
+- 対象: `https://www.youtube.com/live/66xDBlasKH8`。公開状態はUnlistedへ変更した。
+- NicoFlowの通知源: `https://www.youtube.com/live/66xDBlasKH8`。
+- 配信開始: `2026-12-10T18:59:52.442Z`。最終停止時のYouTube表示は34分43秒。
+- 画像差し替え: 20回、失敗0、p95適用時間599ms。配信再開始と非Live遷移は0回。
+- 監視: `work/live-monitor.csv`。生行63、
+  有効サンプル62、`2026-12-11T04:02:00.431+09:00`〜
+  `04:32:43.246+09:00`、最終elapsed 1,968.683秒。全有効サンプルで
+  `live / ready`、最大drop 0、bps 10,026〜10,098。
+  初回の1行は監視スクリプト自身のJSON解析エラーで、製品エラーではない。
+- コメント: NicoFlow受信数3から7へ増加。YouTubeチャットに
+  `NicoFlow Windows live test 2026-12-11 ✅`等を表示し、NicoFlow側の受信と
+  OBSブラウザクライアント`onScreen=1`を確認した。Studio最終表示の総チャットは7。
+- 視聴者確認: 別タブで`LIVE`、`Unlisted`、映像再生を確認した。
+- 停止: NicoFlowから停止後、NicoFlow/OBSは`stream.idle / ready`へ遷移した。
+  YouTubeは約1分間「will end shortly」の終了猶予を表示したため、承認済みの
+  End Stream操作を実行した。その後`Offline / Stream Finished`、総チャット7、
+  ピーク同時接続2を確認した。
+- 音声: OBSの音声ビットレートが0 kbpsで、YouTube Studioに128 kbps推奨の警告。
+  NicoFlowの回帰とはせず、音声品質・音声ずれはBlockedのままとする。
+- アプリ終了: ウィンドウの閉じる操作は仕様どおりtrayへ格納するためプロセスを維持する。
+  trayの「終了」による正常終了後も、ユーザー起動OBS PID 18756が存続することを確認した。
+- 秘匿情報: sentinel検査で、WebSocketパスワード、ストリームキー、overlay tokenの
+  取得・保存・表示がないことを確認した。
+
+### 10.6 所有OBS・実再起動・DPI・UNCの追加結果
+
+- OBS未起動で配布EXEを起動すると、PID 15804 / 23048のOBSがNicoFlowの子として
+  `--minimize-to-tray`付きで起動し、`ready / シーン`へ遷移した。
+- OBS PID 5372を終了後、0.3〜2.5秒以内に`ready → reconnecting`、所有PID解除、
+  `streamPhase=idle/Unknown`へ遷移した。終了途中のPID 5372が残った状態で
+  `OBSを表示`を1回だけ要求し、新PID 23048を起動して4.782秒で復旧した。
+- 限定公開中のOBS再起動では、OBSが「OBSは現在アクティブです」の終了確認を表示した。
+  NicoFlowはモーダルを自動操作せず`NeedsAttention`を表示した。利用者承認相当の
+  OK操作後、`reconnecting`、`OBSを表示`、`ready`、`studio_start_stream`を実行し、
+  YouTube Studioで`LIVE / Excellent`への復帰を確認した。
+- 実OBS `Child`をNicoFlowと同じProcessManagerで起動・終了するWindows専用テストは
+  Pass。起動したPIDだけが正常終了し、二重終了も安全だった。
+- OS表示倍率を実際に100 / 125 / 150 / 175%へ変更した。各DPRは1.0 / 1.25 / 1.5 /
+  1.75、WebViewの`scrollWidth`と`clientWidth`はそれぞれ940、944、945、947で一致し、
+  横overflowは0だった。作業後に150%・1920×1080へ戻した。
+- 200%はこのディスプレイ設定の選択肢に表示されなかったため実変更Passにしない。
+  WebView2 `deviceScaleFactor=2.0`相当の既存結果は補助証跡としてのみ扱う。
+- UNC、空白、日本語を含む`\\\\localhost\\C$\\...\\写真 テスト.jpg`を取込み・適用できた。
+  OBS `GetInputSettings.file`は
+  `\\\\?\\C:\\Users\\...\\AppData\\Roaming\\NicoFlow\\data\\studio\\images\\...jpg`で、
+  絶対・canonical extended-length・管理ルート配下、`..\\`なしを確認した。
+- `studio.enabled=false`でOBS PID 23048を終了せずStudioだけが`stopped`となり、
+  再有効化・準備で同じPIDへ再接続して`ready`へ戻った。
+- OBS 28.1.2、30.2.3、31.1.2、33.0.3をそれぞれ起動し、最終EXEから
+  WebSocket接続、現在シーン取得、入力一覧、scene item取得、管理画像sourceの
+  作成・適用・読み戻しを確認した。すべてPassした。
+- OBS 31.1.2試験中にインストール済みOBS 33.0.3が先に`4455`を使用したため一度混線した。
+  OBS 33を終了してポートを空け、OBS 31で再試験してPassした。OBS 29 / 32は未導入のため
+  Blockedとする。
+- 修正前の診断で標準OBS設定JSONを一度読み、ツール出力へ認証情報が表示された可能性がある。
+  現在のコードは設定JSONを読まず、最終sentinel検査はリポジトリ・成果物・保存領域で0件。
+  認証を再度有効化する場合は既存WebSocketパスワードの更新を推奨する。

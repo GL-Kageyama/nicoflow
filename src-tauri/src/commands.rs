@@ -227,7 +227,7 @@ pub async fn studio_show_obs(
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), StudioCommandError> {
     state.studio.show_obs().await.map_err(studio_error)?;
-    let snapshot = state.studio.snapshot().await;
+    let snapshot = state.studio.snapshot_sync();
     let _ = app.emit("studio://state", &snapshot);
     Ok(())
 }

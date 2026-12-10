@@ -11,6 +11,9 @@ NicoFlow は OBS を別プロセスとして起動し、WebSocket 経由でコ�
 OBS を NicoFlow から裏方として扱う設計は
 [OBS Hidden Studio 設計・仕様書](OBS_HIDDEN_STUDIO.md) にまとめています。
 
+Windows 11での初回設定、配信、復旧、終了の実機確認済み手順は
+[Windows 11 運用手順](WINDOWS_11_RUNBOOK.md) を参照してください。
+
 ## 必要環境
 
 - OBS Studio 28 以降
@@ -53,6 +56,36 @@ OBS の準備に時間がかかる場合や、更新・権限・初回画面が�
 
 `OBS を表示` は常に利用できます。OBS の画面を確認するために NicoFlow を終了したり、
 OBS を再起動したりする必要はありません。
+
+## Windows 固有の設定
+
+標準インストール先は
+`C:\Program Files\obs-studio\bin\64bit\obs64.exe` です。別の場所へ導入した場合は、
+OBS のインストール先を確認してください。
+
+OBS を初めて起動した環境では、WebSocket サーバーが無効な場合があります。
+`ツール > WebSocket サーバー設定` で次を設定します。
+
+- `WebSocket サーバーを有効にする` をオン
+- `認証を有効にする` をオフ
+- ポートは通常 `4455`
+
+NicoFlow は OBS WebSocket のパスワードを取得・保存・表示しません。認証が有効な
+環境では自動接続せず `OBS 側の確認が必要` となり、`OBS を表示` から手動設定へ
+案内します。
+
+Windows の NicoFlow は `127.0.0.1:4455` へ接続します。Windows Defender
+ファイアウォールが有効でも loopback 通信は実測で動作し、IPv4 / IPv6 の両方から
+到達できました。OBS を別 PC で動かす構成は MVP の対象外です。
+
+Windows 11 23H2、WebView2 Runtime 158 系で起動・表示・所有OBSの自動起動、
+終了・再接続、限定公開配信を確認しています。OBS 28.1.2、30.2.3、31.1.2、
+33.0.3ではWebSocket接続、scene/input取得、管理画像sourceの作成・適用・
+読み戻しを確認済みです。
+2026-12-11のWindows実配信は34分43秒、画像差し替え20回、最大drop 0、
+実コメントのOBS表示まで確認しました。OS表示倍率は100 / 125 / 150 / 175%を
+実変更し、横overflow 0でした。Windows 10 1809、OS表示倍率200%、
+OBS 29/32系の実機確認は別途必要です。
 
 ## 終了時の動作
 

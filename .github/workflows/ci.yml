@@ -53,7 +53,7 @@ jobs:
         working-directory: src-tauri
 
       - name: Run frontend tests
-        run: node --test overlay/ scripts/ web/
+        run: node --test overlay/*.test.js scripts/*.test.mjs web/*.test.mjs
 
       - name: Verify documentation links and secret sentinels
         run: node scripts/verify-docs.mjs
@@ -78,7 +78,12 @@ jobs:
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy,rustfmt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
@@ -89,9 +94,23 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
         working-directory: src-tauri
 
+      - name: Check Windows Rust formatting
+        run: cargo fmt --all --check
+        working-directory: src-tauri
+
+      - name: Check Windows Rust targets
+        run: cargo check --all-targets
+        working-directory: src-tauri
+
       - name: Run Windows Rust tests
         run: cargo test
         working-directory: src-tauri
+
+      - name: Run Windows frontend tests
+        run: node --test overlay/*.test.js scripts/*.test.mjs web/*.test.mjs
+
+      - name: Verify Windows documentation
+        run: node scripts/verify-docs.mjs
 
   build:
     name: Build ${{ matrix.platform }}

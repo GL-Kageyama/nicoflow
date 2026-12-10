@@ -6,11 +6,15 @@ NicoFlow を入手し、OBS を裏方として起動して配信を始めるま�
 YouTube Studio の配信枠作成から NicoFlow の配信開始までを 1 ページで確認したい場合は、
 [配信開始ガイド](LIVE_SETUP.md) を先に読んでください。
 
+Windows 11での起動、OBS復旧、配信、終了を一連で確認する場合は
+[Windows 11 運用手順](WINDOWS_11_RUNBOOK.md) を使用してください。Windows 10は
+未検証のため、手順書のPass表記をWindows 10の動作保証として扱わないでください。
+
 ## 対応環境
 
 | 項目 | 要件 |
 |---|---|
-| OS | Windows 10 1809 以降、Windows 11、macOS 12 以降 |
+| OS | Windows 11（実機検証済み）、Windows 10 1809以降（未検証）、macOS 12 以降 |
 | OBS | OBS Studio 28 以降 |
 | 配信 | ログインなしで閲覧できる、公開中の YouTube Live |
 | ネットワーク | コメント受信中にインターネット接続が必要 |

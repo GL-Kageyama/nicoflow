@@ -3,6 +3,9 @@
 このガイドは、YouTube Live の配信枠を作り、NicoFlow から OBS を起動して配信を
 開始・終了するまでの手順です。
 
+Windows 11固有の確認済みバージョン、OBS復旧、Blocked項目は
+[Windows 11 運用手順](WINDOWS_11_RUNBOOK.md) にまとめています。
+
 | ソフト | 役割 |
 |---|---|
 | YouTube Studio | 配信枠を作り、配信先と公開範囲を決める |
@@ -29,6 +32,10 @@ NicoFlow の配信開始で配信を開始
 OBS を先に起動する必要はありません。NicoFlow が起動した OBS は、NicoFlow の終了時に
 一緒に終了します。自分で先に起動した OBS は NicoFlow の所有物として扱わず、終了時にも
 残ります。
+
+Windows で OBS を初めて使う場合は、OBS の `ツール > WebSocket サーバー設定` で
+サーバーを有効にし、認証を無効にします。NicoFlow は WebSocket パスワードを取得・保存・
+表示しないためです。OBS のモーダルは自動操作しません。
 
 ## 1. 始める前の確認
 
@@ -94,6 +101,11 @@ NicoFlow が取得できるのは、ログインなしで閲覧できる公開�
 4. `OBS` が `OBS 側の確認が必要` や `接続待ち` のままなら、`OBS を表示` を押します。
    OBS の更新、権限、初回画面などが表示されている場合は、内容を確認して手動で
    完了します。NicoFlow はこれらのダイアログを自動操作しません。
+
+Windows の標準 OBS パスは
+`C:\Program Files\obs-studio\bin\64bit\obs64.exe` です。NicoFlow は
+`127.0.0.1:4455` の loopback 接続を使うため、通常はファイアウォールの許可操作は
+必要ありません。
 
 `OBS を表示` は、準備後いつでも OBS を前面へ戻す復旧操作です。NicoFlow が起動した
 OBS だけを非表示にし、ユーザーが起動した OBS は自動で隠しません。

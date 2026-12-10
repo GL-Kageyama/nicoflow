@@ -9,6 +9,13 @@ use parking_lot::Mutex;
 use super::error::StudioError;
 use super::window_control::{NativeObsWindowControl, ObsWindowControl, WindowAttentionState};
 
+#[cfg(target_os = "windows")]
+use windows::Win32::Foundation::CloseHandle;
+#[cfg(target_os = "windows")]
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+
 struct OwnedObsProcess {
     pid: u32,
     child: Child,
@@ -73,7 +80,7 @@ impl ObsProcessManager {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn adopt_child_for_test(&self, child: Child) -> u32 {
         let pid = child.id();
         *self.owned.lock() = Some(OwnedObsProcess { pid, child });
@@ -173,12 +180,35 @@ impl ObsProcessManager {
     }
 
     pub fn show(&self, collection: Option<&str>, scene: Option<&str>) -> Result<u32, StudioError> {
-        let pid = self.ensure_running(collection, scene, false)?;
-        if !self.wait_until_running(pid, Duration::from_secs(10)) {
-            return Err(StudioError::ObsNotRunning);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(pid) = self.running_pid() {
+                match self.activate(pid) {
+                    Ok(()) => {
+                        std::thread::sleep(Duration::from_millis(250));
+                        if process_is_running(pid) {
+                            return Ok(pid);
+                        }
+                    }
+                    Err(StudioError::ObsNotRunning) => {}
+                    Err(error) => return Err(error),
+                }
+            } else {
+                let pid = self.ensure_running(collection, scene, false)?;
+                if !self.wait_until_running(pid, Duration::from_secs(10)) {
+                    return Err(StudioError::ObsNotRunning);
+                }
+                match self.activate(pid) {
+                    Ok(()) if process_is_running(pid) => return Ok(pid),
+                    Ok(()) | Err(StudioError::ObsNotRunning) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(StudioError::WindowUnsupported);
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        self.activate(pid)?;
-        Ok(pid)
     }
 
     pub fn activate(&self, pid: u32) -> Result<(), StudioError> {
@@ -188,7 +218,12 @@ impl ObsProcessManager {
         }
         #[cfg(target_os = "macos")]
         std::thread::sleep(Duration::from_millis(120));
-        self.window.activate(pid)
+        retry_until_window_ready(Instant::now() + Duration::from_secs(10), || {
+            if !process_is_running(pid) {
+                return Err(StudioError::ObsNotRunning);
+            }
+            self.window.activate(pid)
+        })
     }
 
     #[cfg(target_os = "macos")]
@@ -215,6 +250,21 @@ impl ObsProcessManager {
 
     fn cancel_hide_maintenance(&self) {
         self.hide_generation.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+fn retry_until_window_ready<T>(
+    deadline: Instant,
+    mut operation: impl FnMut() -> Result<T, StudioError>,
+) -> Result<T, StudioError> {
+    loop {
+        match operation() {
+            Ok(value) => return Ok(value),
+            Err(StudioError::WindowUnsupported) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -342,14 +392,26 @@ fn running_obs_processes() -> Vec<u32> {
 
 #[cfg(target_os = "windows")]
 fn running_obs_processes() -> Vec<u32> {
-    let output = Command::new("tasklist")
-        .args(["/FI", "IMAGENAME eq obs64.exe", "/FO", "CSV", "/NH"])
-        .output();
-    output
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| parse_windows_tasklist(&String::from_utf8_lossy(&output.stdout)))
-        .unwrap_or_default()
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return Vec::new();
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut processes = Vec::new();
+    if unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok() {
+        loop {
+            if process_entry_name(&entry).eq_ignore_ascii_case("obs64.exe") {
+                processes.push(entry.th32ProcessID);
+            }
+            if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    let _ = unsafe { CloseHandle(snapshot) };
+    processes
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -396,20 +458,14 @@ fn parse_unix_process_list(output: &str) -> Vec<u32> {
         .collect()
 }
 
-#[cfg(any(target_os = "windows", test))]
-fn parse_windows_tasklist(output: &str) -> Vec<u32> {
-    output
-        .lines()
-        .filter_map(|line| {
-            let fields = line
-                .split(',')
-                .map(|field| field.trim_matches('"'))
-                .collect::<Vec<_>>();
-            (fields.len() >= 2 && fields[0].eq_ignore_ascii_case("obs64.exe"))
-                .then(|| fields[1].parse().ok())
-                .flatten()
-        })
-        .collect()
+#[cfg(target_os = "windows")]
+fn process_entry_name(entry: &PROCESSENTRY32W) -> String {
+    let length = entry
+        .szExeFile
+        .iter()
+        .position(|character| *character == 0)
+        .unwrap_or(entry.szExeFile.len());
+    String::from_utf16_lossy(&entry.szExeFile[..length])
 }
 
 #[cfg(target_os = "macos")]
@@ -423,14 +479,7 @@ fn process_is_running(pid: u32) -> bool {
 
 #[cfg(target_os = "windows")]
 fn process_is_running(pid: u32) -> bool {
-    Command::new("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
-        .output()
-        .ok()
-        .is_some_and(|output| {
-            output.status.success()
-                && parse_windows_tasklist(&String::from_utf8_lossy(&output.stdout)).contains(&pid)
-        })
+    running_obs_processes().contains(&pid)
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -451,6 +500,7 @@ mod tests {
     use super::*;
     use crate::studio::window_control::fake::FakeWindowControl;
 
+    #[cfg(unix)]
     #[test]
     fn unix_process_parser_only_accepts_obs() {
         let output =
@@ -458,23 +508,34 @@ mod tests {
         assert_eq!(parse_unix_process_list(output), vec![123]);
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
-    fn windows_tasklist_parser_reads_quoted_obs_csv() {
-        let output = "\"obs64.exe\",\"4242\",\"Console\",\"1\",\"123,456 K\"\r\n";
-        assert_eq!(parse_windows_tasklist(output), vec![4242]);
+    fn windows_process_entry_name_reads_null_terminated_utf16() {
+        let mut entry = PROCESSENTRY32W::default();
+        let name = "OBS64.EXE";
+        for (destination, source) in entry.szExeFile.iter_mut().zip(name.encode_utf16()) {
+            *destination = source;
+        }
+        assert_eq!(process_entry_name(&entry), name);
     }
 
+    #[cfg(target_os = "windows")]
     #[test]
-    fn windows_tasklist_parser_ignores_localized_no_tasks_message() {
-        let output = "\u{60c5}\u{5831}: \u{30bf}\u{30b9}\u{30af}\u{306f}\u{5b58}\u{5728}\u{3057}\u{307e}\u{305b}\u{3093}\u{3002}\r\n";
-        assert!(parse_windows_tasklist(output).is_empty());
-    }
+    #[ignore = "requires installed OBS and no other OBS process"]
+    fn windows_real_owned_obs_exits_after_graceful_shutdown() {
+        let fake = Arc::new(FakeWindowControl::default());
+        let manager = ObsProcessManager::new(fake);
+        assert_eq!(manager.running_pid(), None);
 
-    #[test]
-    fn windows_tasklist_parser_is_case_insensitive_and_ignores_other_processes() {
-        let output =
-            "\"OBS64.EXE\",\"17\",\"Console\",\"1\",\"1 K\"\r\n\"other.exe\",\"18\",\"Console\",\"1\",\"1 K\"\r\n";
-        assert_eq!(parse_windows_tasklist(output), vec![17]);
+        let pid = manager
+            .ensure_running(None, None, false)
+            .expect("launch installed OBS");
+        assert_eq!(manager.owned_pid(), Some(pid));
+        manager.shutdown_owned().expect("shut down owned OBS");
+        assert!(!process_is_running(pid));
+        manager
+            .shutdown_owned()
+            .expect("second shutdown is idempotent");
     }
 
     #[test]
@@ -486,6 +547,21 @@ mod tests {
             Err(StudioError::ObsNotRunning)
         ));
         assert!(fake.minimized.lock().expect("minimized").is_empty());
+    }
+
+    #[test]
+    fn window_activation_retries_until_the_main_window_exists() {
+        let mut attempts = 0;
+        let result = retry_until_window_ready(Instant::now() + Duration::from_millis(500), || {
+            attempts += 1;
+            if attempts < 3 {
+                Err(StudioError::WindowUnsupported)
+            } else {
+                Ok(attempts)
+            }
+        });
+
+        assert_eq!(result.expect("activation eventually succeeds"), 3);
     }
 
     #[cfg(target_os = "macos")]

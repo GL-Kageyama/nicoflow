@@ -173,13 +173,14 @@ NG に一致したコメントは描画されず、`フィルタ` の件数へ�
 
 ## ローカルリプレイ
 
-保存済みのチャットをネットワークなしで再生できます。URL 欄へ次の形式で入力します。
+保存済みのチャットをネットワークなしで再生できます。URL 欄へ、OS の絶対パスに
+`replay://` を付けた形式で入力します。
 
 ```text
 replay:///absolute/path/chat.jsonl
 ```
 
-Windows の例です。
+上は macOS の例です。Windows ではドライブレターを含めます。
 
 ```text
 replay://C:/Users/name/chat.jsonl
