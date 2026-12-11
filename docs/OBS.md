@@ -78,6 +78,13 @@ Windows の NicoFlow は `127.0.0.1:4455` へ接続します。Windows Defender
 ファイアウォールが有効でも loopback 通信は実測で動作し、IPv4 / IPv6 の両方から
 到達できました。OBS を別 PC で動かす構成は MVP の対象外です。
 
+WindowsでQuickSyncを使う場合、最初は`1920×1080 / 30fps`を推奨します。
+2026-12-12のWindows 11実測では`1920×1080 / 60fps / QuickSync H.264 /
+10,000kbps`でOBSのエンコーダー負荷警告が表示され、エンコード遅延による
+スキップが12.2%、描画遅延が2.5%発生しました。NicoFlowはOBSのエンコーダー設定を
+変更しません。60fpsは30fpsで安定を確認した後に使用し、負荷が高い場合は
+`1280×720 / 30fps`へ下げてください。
+
 Windows 11 23H2、WebView2 Runtime 158 系で起動・表示・所有OBSの自動起動、
 終了・再接続、限定公開配信を確認しています。OBS 28.1.2、30.2.3、31.1.2、
 33.0.3ではWebSocket接続、scene/input取得、管理画像sourceの作成・適用・

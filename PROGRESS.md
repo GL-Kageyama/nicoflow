@@ -59,3 +59,4 @@
 | 2026-12-11 | CI再実行でcheckoutは全ジョブPass。macOS ClippyはWindows専用ヘルパーを無条件テストから参照していたため失敗し、Windows frontendはNode.js 20のglob解決差で失敗した。ヘルパーを全OSのテスト対象にし、重複cfg属性を削除。CIをNode.js 24 / `actions/setup-node@v6`へ更新した。 |
 | 2026-12-11 | CI run #9で全検証ジョブとWindowsビルドがPass。macOS DMGは通常CIへ入っていた無効な`APPLE_CERTIFICATE`の`security import`失敗で停止した。push CIを未署名ビルド専用にし、署名・公証はrelease-updaterへ分離。artifact actionをv6へ更新した。 |
 | 2026-12-12 | デスクトップショートカットが修正前の`dist/windows` EXEを起動し、OBS検出用`tasklist.exe`とWindows Terminalが複数表示される再発を確認。最新mainからWindows x64を再ビルドして`dist/windows`をSHA-256 `414F26F86BFAC80F0EEBC697226ACA6B1E0FF69EF1ABF2621F9EFA1693D90E48`へ更新。起動後18秒の子プロセスはWebView2と所有OBSのみで、Terminal系プロセス0件。 |
+| 2026-12-12 | Windows 11でOBSのエンコーダー負荷警告を確認。`1920×1080 / 60fps / QuickSync / 10,000kbps`でエンコード遅延スキップ12.2%、描画遅延2.5%。NicoFlow起因ではなくOBS設定の負荷。Windowsでは`1920×1080 / 30fps`を初期推奨とし、60fpsは安定確認後のみ使用するよう運用手順・OBS・トラブルシューティングへ追記。 |
