@@ -346,10 +346,10 @@ macOS / Windowsの限定公開配信、実画像差し替え、実コメント�
 | DPI | 150%（2 displays、144 dpi） |
 | Rust | 1.100.1、`x86_64-pc-windows-msvc` |
 | App | `src-tauri/target/release/nicoflow.exe`（20,212,224 bytes） |
-| Installer | `src-tauri/target/release/bundle/nsis/NicoFlow_0.1.0_x64-setup.exe`（4,683,046 bytes） |
+| Installer | `src-tauri/target/release/bundle/nsis/NicoFlow_0.1.0_x64-setup.exe`（4,677,812 bytes） |
 | Signature | 両方 `NotSigned`。署名証明書がないため Blocked |
-| App SHA-256 | `100BD09B4814EA623213743F1DFFA66D8D7FD5D13FE61AA84E3FC80C0DB0AB9D` |
-| NSIS SHA-256 | `545821C67A78D398A47B628807210E1DCD402B6177425A5E507FBB3D864673BC` |
+| App SHA-256 | `414F26F86BFAC80F0EEBC697226ACA6B1E0FF69EF1ABF2621F9EFA1693D90E48` |
+| NSIS SHA-256 | `343AF8A12BD5D3119319C0392FB7EDC48E297DA5CF218BA3D347640F691222A8` |
 
 ### 10.2 Windowsで修正した不具合
 
