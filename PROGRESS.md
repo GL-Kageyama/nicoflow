@@ -57,3 +57,4 @@
 | 2026-12-11 | Windows版の最終検証。OBS 28.1.2 / 30.2.3 / 31.1.2 / 33.0.3でWebSocket接続、scene/input取得、管理画像source作成・適用・読み戻しをPass。最終コードはRust 184 Pass / 1 ignored、Node 74 Pass、fmt / check / clippy Pass。Windows x64 app / NSISを再確認し、OBS 33.0.3を通常起動へ復帰。OBS 29/32、Windows 10、DPI 200%、音声、配信tray終了E2E、署名・更新はBlocked。 |
 | 2026-12-11 | `main`へWindows対応をPush。初回CIはSHA-256リポジトリと`actions/checkout@v5`のSHA-1初期化が衝突し、全4ジョブがcheckoutで失敗。SHA-256対応の`actions/checkout@v6.0.3`へCIとrelease-updaterを更新し、再実行対象とした。 |
 | 2026-12-11 | CI再実行でcheckoutは全ジョブPass。macOS ClippyはWindows専用ヘルパーを無条件テストから参照していたため失敗し、Windows frontendはNode.js 20のglob解決差で失敗した。ヘルパーを全OSのテスト対象にし、重複cfg属性を削除。CIをNode.js 24 / `actions/setup-node@v6`へ更新した。 |
+| 2026-12-11 | CI run #9で全検証ジョブとWindowsビルドがPass。macOS DMGは通常CIへ入っていた無効な`APPLE_CERTIFICATE`の`security import`失敗で停止した。push CIを未署名ビルド専用にし、署名・公証はrelease-updaterへ分離。artifact actionをv6へ更新した。 |

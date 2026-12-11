@@ -60,4 +60,10 @@
 - CIのNode.jsは24へ固定し、`actions/setup-node@v6`を使う。Node.js 20ではWindows
   Runnerの`node --test`がglob引数をローカルNode.js 24と同じようには解決せず、
   フロントテストが失敗したため。プロジェクトの実行要件はNode.js 20以降のままとする。
+- 通常のpush / pull request CIは未署名のWindows NSISとmacOS DMGだけをビルドする。
+  標準CIへApple証明書secretsを渡すと、無効な`APPLE_CERTIFICATE`が設定されている場合に
+  `security import`で失敗し、コード検証まで到達できないため。署名・公証・更新は
+  資格情報を要求する専用のrelease-updater workflowで行う。
+- artifact uploadは`actions/upload-artifact@v6`へ固定する。v4はNode.js 20 runtimeを
+  指定しており、Node.js 24 runnerでdeprecation警告になるため。
 

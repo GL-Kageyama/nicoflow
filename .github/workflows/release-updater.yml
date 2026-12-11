@@ -238,7 +238,7 @@ jobs:
           }
 
       - name: Upload updater artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.artifact }}
           if-no-files-found: error
@@ -289,7 +289,7 @@ jobs:
             --output latest.json
 
       - name: Upload latest.json
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: nicoflow-updater-manifest
           path: latest.json
