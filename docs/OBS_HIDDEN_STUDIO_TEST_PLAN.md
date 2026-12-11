@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | macOS / Windows 11・OBS 28/30/31/33 正常経路 Pass / Windows所有OBS・実再起動・限定公開配信・DPI実変更 Pass / Windows 10・OBS 29/32・異常系・署名等Blocked |
+| 状態 | macOS / Windows 11・OBS 28/30/31/33 正常経路 Pass / Windows所有OBS・実再起動・限定公開配信・DPI実変更 Pass / macOS最新unsigned回帰・30分配信・20回差し替え・実コメント・D&D Pass / Windows 10・OBS 29/32・署名等Blocked |
 | 親文書 | [OBS Hidden Studio 設計・仕様書](OBS_HIDDEN_STUDIO.md) |
 | 詳細設計 | [詳細設計](OBS_HIDDEN_STUDIO_DETAILED_DESIGN.md) |
 | 実装計画 | [実装計画](OBS_HIDDEN_STUDIO_IMPLEMENTATION_PLAN.md) |
@@ -385,7 +385,8 @@ System テストは実 OBS と実 OS を使う。結果には OS、OBS、NicoFlo
 
 Windows 実機では Toolhelp32 の直接プロセス列挙へ変更し、GUIアプリ内の `tasklist`
 待機を排除した。`cargo check --all-targets`、Clippy `-D warnings`、Rust 184 tests、
-Node 74 tests は Windows 11 x64 で Pass した。GitHub Actions は未Pushのため未実行。
+Node 74 tests は Windows 11 x64 で Pass した。GitHub Actions Build #10
+（run 48683780383、HEAD `5e49bd8`）もmacOS/Windows検証とunsigned installer buildを含めてPassした。
 
 追加確認:
 
@@ -590,7 +591,7 @@ YouTube Live:
 | macOS `.app` bundle | Partial Pass: 最新コードのローカル ad-hoc 再署名済み App は 22.43 MiB、arm64、`codesign --verify --deep --strict` Pass。binary SHA-256 `9602d47fff1373e480644b0696f9de80a7d5b79668fac905ef68ed892d6ddc81`、CDHash `93c02d9feda11364640abd93a534c085b21102a8`。`Signature=adhoc`、`TeamIdentifier=not set`。正式署名・公証は Blocked |
 | macOS ad-hoc DMG | Partial Pass: 最新 App から `NicoFlow_0.1.0_aarch64-adhoc-live-validated.dmg` を生成。7.2 MiB、`hdiutil verify` Pass、読み取り専用マウント後の strict codesign も Pass。DMG SHA-256 `9d9b4ef996c4342f87b3774e8ba15baf39827115e0b84e46e71050cdc1fa018e`。正式署名・公証は Blocked |
 | Windows 実機 | Pass（正常経路）: Windows 11 23H2 / OBS 28.1.2・30.2.3・31.1.2・33.0.3。接続、所有OBS起動、表示復旧、実再起動、画像、履歴、loopback、絵文字、限定公開配信、実コメント、DPI 100/125/150/175%、UNCパスを確認。Windows 10、OBS 29/32、DPI 200%はBlocked |
-| Windows CI | Blocked: job追加済み、未Pushのため未実行 |
+| Windows / macOS CI | Pass: GitHub Actions Build #10、run 48683780383、HEAD `5e49bd8`。Verify、Verify Windows、Build Windows、Build macOS、unsigned installer artifactがSuccess |
 | OBS 28 / 30 / 31 / 33 | Pass: Windowsで28.1.2、30.2.3、31.1.2、33.0.3を確認。WebSocket接続、現在シーン、入力一覧、scene item、管理画像source作成・適用・読み戻し |
 | OBS 29 / 32 | Blocked: 該当版の実機バイナリ未導入。OBS 27拒否はfake protocolでPass |
 | 30 分限定公開配信 | Pass（テレメトリ / 視聴者映像）: Windows 34分43秒、31分監視62有効サンプル、非Live 0、drop 0。音声は0 kbpsでBlocked |
@@ -736,3 +737,40 @@ Controller と再接続の状態遷移は `MockObsTransport` で確認し、WebS
 Windowsの通常経路と限定公開配信の正常経路はPassとした。所有OBS、配信中の実OBS再起動、
 OBS 28/30/31/33もPassした。Windows 10、OBS 29/32、音声、正式署名・更新が完了するまで
 Phase 6とMVP全体をPassにしない。
+
+## 20. 2026-12-11 macOS最終回帰
+
+| 検証 | 結果 | 実測 |
+|---|---|---|
+| 検証HEAD | Pass | `5e49bd863e9f460a91ead9e8baf9c2a8eacdf6b03e9f5c5db8beb81f93c5574f`、`main...origin/main`、作業ツリーcleanから開始 |
+| OS / Toolchain | Pass | macOS 27.0.1 arm64、CLT 26.5.0、Swift 6.3.2、Rust 1.100.1、Node 26.12.1、Tauri CLI 2.13.0、OBS 33.0.3 |
+| `cargo fmt --all --check` | Pass | 差分なし |
+| `cargo check --all-targets` | Pass | 5.06秒 |
+| `cargo test` | Pass | 194 passed / 0 failed / 0 ignored |
+| `cargo clippy --all-targets -- -D warnings` | Pass | 警告0 |
+| Node / overlay / helper tests | Pass | 74 passed / 0 failed |
+| GitHub Actions Build #10 | Pass | run 48683780383、macOS/Windows、unsigned installer artifacts |
+| unsigned `.app` build / 起動 | Partial Pass | 23,550,739 bytes / 22.46 MiB、arm64、bundle content SHA-256 `d397c8fc22b4882cacb42a5303d90cf2d2ea58378a78ca94d7fa9aeccc5868fc`、binary SHA-256 `6ead84b984c4f5c25f24d4e29307c78cc4e22cbc5c8f674d0978248a4dc1a461` |
+| unsigned DMG | Partial Pass | 6,896,041 bytes、SHA-256 `09b654c149b43bccdf7eebc951cf01525b59a504ba6e0d654dcf7d0f608eb8b4`、`hdiutil verify` VALID |
+| strict codesign / spctl / stapler | Blocked | adhoc linker signature、0 identities、ticketなし |
+| 最小ウィンドウ | Pass | 実測720×540、横overflowなし、長い日本語名を省略表示 |
+| Unicode絵文字 | Pass | `😀👨‍👩‍👧‍👦🇯🇵`のテストコメントを入力・送信し、ネイティブ文字列として確認 |
+| キーボード | Partial Pass | Tabで履歴ボタンへフォーカス。全導線とスクリーンリーダーは未実施 |
+| 所有OBS自動起動 | Pass | NicoFlow PID 3028 → OBS PID 3036（親3028） |
+| 非表示 / 表示復旧 | Pass | `hidden=true` → `OBS を表示` → `hidden=false, active=true`、16秒後も維持 |
+| Studio無効化・再有効化 | Pass | OBS PIDを維持し、`接続済み → 無効 → 接続済み`。配信API停止なし |
+| 画像file picker / fit / 履歴 | Pass | PNG取込み、contain/cover/stretch、旧画像復帰。終了時Containへ復帰 |
+| 実ドラッグ＆ドロップ | Pass | Finderから`comment-overlay.png`をNicoFlowへ実D&Dし、`578 × 338 / 20 KiB`の取込み、プレビュー、履歴、`画像を適用しました。`を確認 |
+| OBS終了・再接続 | Pass | PID 3036終了後`再接続中`、`OBS を表示`でPID 3786を起動し`接続済み` |
+| 所有OBS連動終了 | Pass | NicoFlow正常終了後、PID 3028 / 3786とも終了 |
+| ユーザー起動OBS維持 | Pass | PID 3959は親PID 1、`hidden=false`。NicoFlow終了後も存続 |
+| 診断 | Pass（既存導線） | 7項目を実行。終了済みURLの継続トークンのみ要確認、OBS sourceとport 8787はOK |
+| macOS最新30分配信 | Pass | 34:59の限定公開配信。OBS監視33サンプル（104.033〜2,024.766秒）でactive、再接続・congestion・skipは全件0。YouTube視聴者側も連続再生し、終了後は`ストリーム完了` |
+| macOS最新20回差し替え | Pass | 20/20で`適用済み / 配信中 / drop 0`。配信再開始なし。ライブ開始、`comment-overlay.png`、最終画像の視聴者側フレームを確認 |
+| macOS実YouTubeコメント | Pass | `https://www.youtube.com/live/NeV9Z9T8bP8`で外部チャット4件を投稿。NicoFlow `受信4 / 送信4 / フィルタ0 / local drop 0`、OBS client `onScreen=1 / queue=0 / local drop 0`、視聴者側チャット4件を確認 |
+| macOSライブ停止・連動終了 | Pass | NicoFlow `配信中 → 待機中`、OBS `streamActive=false / duration 0`、YouTube `ストリーム完了`。終了前のNicoFlow PID 5363と子OBS PID 5370は正常終了後にともになし |
+| 更新・ロールバック | Blocked | 署名済みReleaseなし |
+
+macOSの通常経路、30分以上の限定公開配信、20回差し替え、視聴者側再生、実YouTubeコメント、
+実D&D、停止と連動終了は最新unsignedバイナリでPassした。正式署名・公証・Gatekeeper、
+モーダル復旧、更新・ロールバックは未完了のため、Phase 6とMVP全体はPassにしない。
