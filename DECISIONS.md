@@ -53,4 +53,8 @@
 - Windowsの`canonicalize`が返す`\\?\C:\...`拡張長パスをOBSへそのまま渡す。UNCの取込元
   パスはファイル読込にだけ使い、OBSには`NicoFlow\data\studio\images`配下の
   canonicalize済み管理パスだけを公開する。
+- GitHub Actionsのcheckoutは`actions/checkout@v6.0.3`へ固定する。このリポジトリは
+  Git SHA-256 object formatを使うため、`@v5`がSHA-1で初期化して
+  `mismatched algorithms: client sha1; server sha256`により全ジョブのcheckoutに
+  失敗した。v6.0.3はSHA-256リポジトリのcheckout初期化に対応している。
 
