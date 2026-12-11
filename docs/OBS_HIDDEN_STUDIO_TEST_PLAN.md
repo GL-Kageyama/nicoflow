@@ -372,6 +372,7 @@ UI は最小ウィンドウ幅、150% スケーリング、長い日本語名、
 | S-LIVE-03 | 配信中にNicoFlowを正常終了 | NicoFlow 所有 OBS と配信が終了し、ユーザー起動 OBS は維持される |
 | S-SWAP-01 | 履歴から直前画像へ復帰 | 配信を止めずに旧世代を再適用 |
 | M-OBS-01 | WebSocket無効の実OBS | 自動接続せず、設定手順と `OBS を表示` を提示 |
+| S-DIST-01 | デスクトップショートカットから同梱Windows EXEを起動 | `tasklist.exe`、PowerShell、CMD、Windows Terminalを子プロセスとして起動せず、WebView2と所有OBSだけが起動する |
 
 System テストは実 OBS と実 OS を使う。結果には OS、OBS、NicoFlow のバージョン、
 実行時刻、スクリーンショット、ログ検査結果を添付する。
@@ -695,6 +696,7 @@ Controller と再接続の状態遷移は `MockObsTransport` で確認し、WebS
 | Windows実OBS所有終了 | Pass | 専用ignored testを`--ignored`で実行し、所有Childのみ正常終了 |
 | Node / overlay / helper tests | Pass | 74 passed / 0 failed |
 | Windows x64 Tauri build | Pass | app + NSIS |
+| `dist` shortcut terminal regression | Pass | 修正版EXE起動後、子プロセスはWebView2と所有OBSのみ。`tasklist.exe`、PowerShell、CMD、Windows Terminalは0件 |
 | 実Tauri起動 | Pass | WebView2 158.0.4370.61 |
 | 最小ウィンドウ | Pass | 720×540、横overflow 0 |
 | DPI実変更 | Pass（100 / 125 / 150 / 175%） | DPR 1.0 / 1.25 / 1.5 / 1.75で横overflow 0。200%は選択肢なし |

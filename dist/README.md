@@ -6,7 +6,7 @@
 | OS | ファイル | アーキテクチャ | 形式 |
 |---|---|---|---|
 | macOS 12 以降 | `macos/NicoFlow_0.1.0_aarch64.dmg` | Apple Silicon | DMG |
-| Windows 10 / 11 | `windows/NicoFlow_0.1.0_x64.exe` | x64 | ポータブル EXE |
+| Windows 11（Windows 10は未検証） | `windows/NicoFlow_0.1.0_x64.exe` | x64 | ポータブル EXE |
 
 ## macOS
 
@@ -28,6 +28,10 @@
 未署名のため、SmartScreen の警告が表示される場合があります。配布物の内容とハッシュ値を
 確認できない場合は実行しないでください。
 
+2026-12-12版は、OBS検出時に旧ビルドが`tasklist.exe`のコンソールウィンドウを
+表示していた問題を修正したビルドへ差し替えています。旧SHA-256
+`C96F6078...71A0E7`のWindows EXEは使用しないでください。
+
 ## チェックサム
 
 `SHA256SUMS` に両ファイルの SHA-256 を記録しています。
@@ -48,5 +52,7 @@ Get-FileHash .\windows\NicoFlow_0.1.0_x64.exe -Algorithm SHA256
 
 - macOS DMG は Tauri 2 の DMG バンドルとして作成しています。
 - Windows EXE は `x86_64-pc-windows-msvc` 向け release ビルドです。
+- 2026-12-12版Windows EXEのSHA-256は
+  `414F26F86BFAC80F0EEBC697226ACA6B1E0FF69EF1ABF2621F9EFA1693D90E48` です。
 - 自動更新用の署名鍵と配布署名は設定していません。
 - 本番配布では、各 OS のコード署名と配布手順を別途用意してください。

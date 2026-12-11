@@ -379,6 +379,13 @@ macOS / Windowsの限定公開配信、実画像差し替え、実コメント�
 11. 終了途中の旧OBS PIDが数百ミリ秒だけ残る間に表示要求が成功扱いとなり、その後
     OBSが消えて復旧しない競合を実配信で確認した。表示要求は生きたウィンドウを再確認し、
     旧プロセス消失後は新規所有OBSを起動するまで再試行する。
+12. 2026-12-12に、デスクトップショートカットが修正前の`dist/windows`ビルド
+    （SHA-256 `C96F6078...71A0E7`）を起動し、旧コードの`tasklist.exe`により
+    Windows Terminalが複数表示される再発を確認した。最新mainからWindows x64を
+    再ビルドし、`dist/windows`をSHA-256
+    `414F26F86BFAC80F0EEBC697226ACA6B1E0FF69EF1ABF2621F9EFA1693D90E48`
+    へ更新した。更新版の起動18秒後、子プロセスはWebView2と所有OBSだけで、
+    `tasklist.exe`、PowerShell、CMD、Windows Terminalは0件だった。
 
 ### 10.3 Windows実機で確認できた項目
 
