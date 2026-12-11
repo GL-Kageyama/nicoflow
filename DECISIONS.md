@@ -57,4 +57,7 @@
   Git SHA-256 object formatを使うため、`@v5`がSHA-1で初期化して
   `mismatched algorithms: client sha1; server sha256`により全ジョブのcheckoutに
   失敗した。v6.0.3はSHA-256リポジトリのcheckout初期化に対応している。
+- CIのNode.jsは24へ固定し、`actions/setup-node@v6`を使う。Node.js 20ではWindows
+  Runnerの`node --test`がglob引数をローカルNode.js 24と同じようには解決せず、
+  フロントテストが失敗したため。プロジェクトの実行要件はNode.js 20以降のままとする。
 

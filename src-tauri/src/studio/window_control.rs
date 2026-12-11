@@ -325,7 +325,7 @@ fn windows_text(window: HWND, read: unsafe fn(HWND, &mut [u16]) -> i32) -> Strin
     String::from_utf16_lossy(&buffer[..length as usize])
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn is_obs_helper_window(class_name: &str, title: &str) -> bool {
     title.is_empty()
         || title == "NicoFlow"
