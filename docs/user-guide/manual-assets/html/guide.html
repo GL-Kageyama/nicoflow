@@ -1,0 +1,1168 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NicoFlow Windows 11 導入・運用ガイド</title>
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #e9edf2; color: #172033; }
+  body {
+    font-family: "Yu Gothic UI", "Yu Gothic", "Meiryo", sans-serif;
+    font-size: 9.2pt;
+    line-height: 1.62;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .page {
+    width: 210mm;
+    height: 297mm;
+    margin: 0 auto;
+    background: #fff;
+    position: relative;
+    overflow: hidden;
+    page-break-after: always;
+    break-after: page;
+    padding: 14mm 16mm 18mm;
+  }
+  .page:last-child { page-break-after: auto; break-after: auto; }
+  .footer {
+    position: absolute;
+    left: 16mm;
+    right: 16mm;
+    bottom: 8mm;
+    border-top: 1px solid #d9dfe8;
+    padding-top: 4mm;
+    display: flex;
+    justify-content: space-between;
+    color: #68748a;
+    font-size: 8.3pt;
+  }
+  .page-no {
+    color: #0b7a66;
+    font-weight: 700;
+  }
+  .eyebrow {
+    color: #0b7a66;
+    font-size: 8.5pt;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    margin-bottom: 2mm;
+  }
+  h1, h2, h3, p { margin-top: 0; }
+  h1 { font-size: 23pt; line-height: 1.25; margin-bottom: 4mm; letter-spacing: -.02em; }
+  h2 { font-size: 18pt; line-height: 1.35; margin-bottom: 3mm; letter-spacing: -.015em; }
+  h3 { font-size: 11.3pt; line-height: 1.45; margin-bottom: 1.5mm; }
+  p { margin-bottom: 2.8mm; }
+  .lead { color: #4f5c72; font-size: 10pt; line-height: 1.7; margin-bottom: 4mm; }
+  .small { font-size: 8.2pt; color: #667287; }
+  .tiny { font-size: 7.4pt; color: #738095; }
+  .muted { color: #667287; }
+  .accent { color: #0b7a66; }
+  .danger { color: #c53939; }
+  .dark { color: #142338; }
+  .section-rule {
+    height: 1px;
+    background: linear-gradient(90deg, #0b7a66 0 22%, #d9dfe8 22% 100%);
+    margin: 2mm 0 4mm;
+  }
+  .grid { display: grid; gap: 3mm; }
+  .grid-2 { grid-template-columns: 1fr 1fr; }
+  .grid-3 { grid-template-columns: repeat(3, 1fr); }
+  .card {
+    border: 1px solid #dbe2eb;
+    border-radius: 3mm;
+    padding: 3.5mm;
+    background: #fbfcfe;
+  }
+  .card h3 { color: #142338; }
+  .card p:last-child { margin-bottom: 0; }
+  .card-green { border-left: 1.3mm solid #0b7a66; background: #f4fbf9; }
+  .card-blue { border-left: 1.3mm solid #1976c9; background: #f5f9fe; }
+  .card-amber { border-left: 1.3mm solid #e39a1a; background: #fff9ea; }
+  .card-red { border-left: 1.3mm solid #cf4343; background: #fff5f5; }
+  .note {
+    border-radius: 2.5mm;
+    padding: 3mm 3.5mm;
+    margin: 3mm 0;
+    border: 1px solid #f0cd7d;
+    background: #fff8e7;
+    color: #574617;
+  }
+  .note strong { color: #7a4d00; }
+  .success {
+    border: 1px solid #a9d8ca;
+    background: #effaf6;
+    color: #125746;
+    border-radius: 2.5mm;
+    padding: 3mm 3.5mm;
+    margin: 3mm 0;
+  }
+  .dangerbox {
+    border: 1px solid #efb8b8;
+    background: #fff3f3;
+    color: #6d2727;
+    border-radius: 2.5mm;
+    padding: 3mm 3.5mm;
+    margin: 3mm 0;
+  }
+  .figure {
+    border: 1px solid #d8e0ea;
+    border-radius: 3mm;
+    background: #f7f9fc;
+    padding: 2.5mm;
+    margin: 2.5mm 0 3mm;
+  }
+  .figure img {
+    width: 100%;
+    display: block;
+    border-radius: 1.8mm;
+  }
+  .caption { color: #68748a; font-size: 7.8pt; margin-top: 1.7mm; }
+  .figure.tight img { max-height: 96mm; object-fit: contain; background: #111820; }
+  .figure.medium img { max-height: 112mm; object-fit: contain; background: #111820; }
+  .steps { margin: 0; padding: 0; list-style: none; }
+  .steps li {
+    display: grid;
+    grid-template-columns: 8mm 1fr;
+    gap: 2.5mm;
+    margin-bottom: 2.3mm;
+  }
+  .num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 6.4mm;
+    height: 6.4mm;
+    border-radius: 50%;
+    background: #0b7a66;
+    color: white;
+    font-size: 8.5pt;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .num.red { background: #cf4343; }
+  .num.blue { background: #1976c9; }
+  .step-body { min-width: 0; }
+  .step-body b { color: #142338; }
+  .chip {
+    display: inline-block;
+    border-radius: 99px;
+    padding: .3mm 2mm;
+    background: #e8f5f1;
+    color: #0b6c5b;
+    font-size: 7.7pt;
+    font-weight: 700;
+    margin: 0 .4mm .6mm 0;
+  }
+  .chip.blue { background: #e9f2fd; color: #175ca0; }
+  .chip.red { background: #feeeee; color: #a93030; }
+  .chip.gray { background: #eef1f5; color: #58657a; }
+  code, pre {
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    background: #142033;
+    color: #ecf4ff;
+    border-radius: 2mm;
+  }
+  code { padding: .5mm 1.2mm; font-size: 8pt; }
+  pre { padding: 3mm; white-space: pre-wrap; font-size: 8.2pt; line-height: 1.5; margin: 2mm 0 3mm; }
+  table { width: 100%; border-collapse: collapse; margin: 2.5mm 0 3mm; }
+  th, td { border-bottom: 1px solid #dde3eb; padding: 2mm 2.2mm; text-align: left; vertical-align: top; }
+  th { background: #f2f6f9; color: #3f4c61; font-size: 8.2pt; }
+  td { font-size: 8.4pt; }
+  .checklist { margin: 0; padding: 0; list-style: none; }
+  .checklist li {
+    position: relative;
+    padding-left: 7mm;
+    margin-bottom: 2.4mm;
+    page-break-inside: avoid;
+  }
+  .checklist li::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: .7mm;
+    width: 4mm;
+    height: 4mm;
+    border: 1.5px solid #7990aa;
+    border-radius: 1mm;
+    background: white;
+  }
+  .flow {
+    display: grid;
+    grid-template-columns: 1fr 8mm 1fr 8mm 1fr;
+    align-items: center;
+    gap: 1mm;
+    margin: 4mm 0;
+  }
+  .flow-box {
+    border: 1px solid #cfd9e5;
+    border-radius: 3mm;
+    padding: 3mm;
+    background: #fff;
+    text-align: center;
+    min-height: 22mm;
+  }
+  .flow-box b { display: block; color: #142338; margin-bottom: .8mm; }
+  .flow-arrow { color: #cf6f18; font-size: 18pt; text-align: center; font-weight: 700; }
+  .legend { display: flex; gap: 4mm; flex-wrap: wrap; margin: 3mm 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 1.5mm; }
+  .swatch { display: inline-block; width: 4mm; height: 4mm; border-radius: .8mm; }
+  .red-swatch { border: 1.5px solid #e53935; }
+  .blue-swatch { border: 1.5px solid #1565c0; }
+  .orange-swatch { background: #f57c00; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .kbd { padding: .3mm 1mm; border: 1px solid #bfc9d7; border-bottom-width: 2px; border-radius: 1mm; background: #fff; font-family: inherit; font-size: 8pt; }
+  .cover { padding: 0; background: #101d2e; color: white; }
+  .cover-top { height: 9mm; background: linear-gradient(90deg, #0b7a66, #39b89b); }
+  .cover-inner { padding: 28mm 20mm 20mm; height: 288mm; position: relative; }
+  .cover-kicker { color: #82dbc7; font-size: 9pt; font-weight: 700; letter-spacing: .16em; }
+  .cover h1 { color: white; font-size: 36pt; line-height: 1.18; margin: 10mm 0 5mm; letter-spacing: -.04em; }
+  .cover-sub { color: #bfccda; font-size: 13pt; line-height: 1.7; max-width: 145mm; }
+  .cover-badge { display: inline-block; margin-top: 8mm; border: 1px solid #3f5b70; border-radius: 99px; padding: 2mm 4mm; color: #d8e4ee; font-size: 8.5pt; }
+  .cover-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3mm; margin-top: 18mm; }
+  .cover-stat { border: 1px solid #32485d; background: #16283b; border-radius: 3mm; padding: 4mm; }
+  .cover-stat b { display: block; color: #7ee0c9; font-size: 17pt; line-height: 1.2; }
+  .cover-stat span { color: #b9c8d6; font-size: 8.2pt; }
+  .cover-window {
+    position: absolute;
+    left: 20mm;
+    right: 20mm;
+    bottom: 18mm;
+    height: 57mm;
+    border: 1px solid #40566a;
+    border-radius: 3.5mm;
+    background: #f4f7fa;
+    color: #142338;
+    overflow: hidden;
+    box-shadow: 0 8mm 18mm rgba(0,0,0,.32);
+  }
+  .cover-titlebar { height: 9mm; background: #dbe4ed; display: flex; align-items: center; padding: 0 4mm; gap: 2mm; }
+  .dot { width: 2.5mm; height: 2.5mm; border-radius: 50%; background: #ff6b5f; }
+  .dot:nth-child(2) { background: #f3bd3d; }
+  .dot:nth-child(3) { background: #43bd68; }
+  .cover-app { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 2mm; padding: 4mm; }
+  .cover-app > div { border: 1px solid #d4dde7; border-radius: 2mm; min-height: 33mm; padding: 3mm; background: white; }
+  .cover-app b { color: #0b7a66; }
+  .cover-footer { position: absolute; left: 20mm; right: 20mm; bottom: 7mm; display: flex; justify-content: space-between; color: #8999aa; font-size: 7.5pt; }
+  .toc { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm 8mm; }
+  .toc-item { display: flex; justify-content: space-between; border-bottom: 1px dotted #b8c4d1; padding-bottom: 1.5mm; }
+  .toc-item span { color: #516077; }
+  .toc-item strong { color: #172033; font-size: 8.8pt; }
+  .toc-group h3 { color: #0b7a66; margin-bottom: 2mm; }
+  .icon-row { display: grid; grid-template-columns: 10mm 1fr; gap: 3mm; align-items: start; margin-bottom: 3mm; }
+  .icon {
+    width: 9mm;
+    height: 9mm;
+    border-radius: 2.5mm;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: #e8f5f1;
+    color: #0b7a66;
+    font-size: 13pt;
+    font-weight: 700;
+  }
+  .icon.blue { color: #1765ae; background: #e9f2fd; }
+  .icon.orange { color: #b85d0b; background: #fff0df; }
+  .mini-shot { width: 100%; border: 1px solid #d4dde7; border-radius: 2mm; background: #111820; }
+  .screen-callout {
+    position: relative;
+    border: 2px solid transparent;
+    border-radius: 2mm;
+    padding: 2mm;
+  }
+  .crop-wrap { overflow: hidden; border-radius: 2.5mm; }
+  .crop-wrap img { width: 100%; display: block; }
+  .safe-diagram {
+    border-radius: 3mm;
+    background: #152135;
+    color: #ebf3fb;
+    padding: 5mm;
+    margin: 3mm 0;
+  }
+  .safe-row { display: grid; grid-template-columns: 36mm 1fr 32mm; gap: 3mm; align-items: center; margin: 2.5mm 0; }
+  .safe-label { color: #a7b6c7; font-size: 8pt; }
+  .safe-field { height: 10mm; border-radius: 1.5mm; border: 1px solid #53687d; background: #0d1726; display: flex; align-items: center; padding: 0 3mm; }
+  .masked { letter-spacing: .18em; color: #7d90a5; }
+  .safe-note { color: #ffc473; font-size: 8pt; }
+  .host-card {
+    border: 1px solid #d7e0ea;
+    border-radius: 3mm;
+    padding: 4mm;
+    background: #fbfcfe;
+  }
+  .host-card .tag { display: inline-block; padding: .5mm 2mm; border-radius: 99px; background: #e8f5f1; color: #0b7a66; font-size: 7.7pt; font-weight: 700; }
+  .state { display: inline-block; border-radius: 99px; padding: .5mm 2.2mm; font-size: 8pt; font-weight: 700; }
+  .state-ok { background: #e3f6ef; color: #0b6b58; }
+  .state-warn { background: #fff2d8; color: #845409; }
+  .state-red { background: #feecec; color: #a52f2f; }
+  .state-blue { background: #e8f2ff; color: #185fa8; }
+  .split-caption { display: grid; grid-template-columns: 1fr 1fr; gap: 5mm; }
+  .page-intro { min-height: 24mm; }
+  .chapter-tag { display: inline-block; background: #0b7a66; color: white; border-radius: 1.5mm; padding: 1mm 2.5mm; font-size: 7.7pt; font-weight: 700; margin-bottom: 2mm; }
+  .mini-list { margin: 0; padding-left: 4.5mm; }
+  .mini-list li { margin-bottom: 1.5mm; }
+  .two-shot { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; align-items: start; }
+  .two-shot .figure { margin: 0; }
+  .roadmap { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2mm; margin-top: 3mm; }
+  .roadmap div { text-align: center; border-top: 2mm solid #0b7a66; background: #f5f8fa; border-radius: 0 0 2mm 2mm; padding: 2mm 1.5mm; font-size: 7.5pt; }
+  .roadmap b { display: block; color: #172033; font-size: 8.5pt; }
+  .big-number { font-size: 24pt; color: #0b7a66; font-weight: 800; line-height: 1; }
+  .tiny-header { display: flex; align-items: center; gap: 2mm; margin-bottom: 2mm; }
+  .tiny-header .line { height: 1px; background: #d9e1e9; flex: 1; }
+  .status-table td:first-child { width: 45mm; }
+  .avoid-break { page-break-inside: avoid; break-inside: avoid; }
+</style>
+</head>
+<body>
+
+<!-- 1 Cover -->
+<section class="page cover" id="cover">
+  <div class="cover-top"></div>
+  <div class="cover-inner">
+    <div class="cover-kicker">WINDOWS 11 X64 / BEGINNER GUIDE</div>
+    <h1>NicoFlow<br>導入・運用ガイド</h1>
+    <p class="cover-sub">OBSの初回設定からYouTube限定公開配信、コメント表示、画像差し替え、安全な終了まで。<br>画面の赤枠と番号に沿って進める実機版マニュアルです。</p>
+    <div class="cover-badge">2026-12-12 版 ・ OBS Studio 33.0.3 実機画面</div>
+    <div class="cover-stats">
+      <div class="cover-stat"><b>30fps</b><span>最初に推奨する映像設定</span></div>
+      <div class="cover-stat"><b>34:43</b><span>Windows限定公開の連続配信実測</span></div>
+      <div class="cover-stat"><b>20回</b><span>配信を止めない画像差し替え実測</span></div>
+    </div>
+    <div class="cover-window" aria-label="NicoFlow画面の模式図">
+      <div class="cover-titlebar"><i class="dot"></i><i class="dot"></i><i class="dot"></i><span style="margin-left:2mm;font-size:8pt;color:#516077">NicoFlow - 配信スタジオ</span></div>
+      <div class="cover-app">
+        <div><b>OBS</b><br><span style="font-size:8pt;color:#536176">接続済み / シーン</span><br><br><span class="state state-ok">自動起動</span></div>
+        <div><b>配信</b><br><span style="font-size:8pt;color:#536176">待機中</span><br><br><span class="state state-blue">準備OK</span></div>
+        <div><b>画像</b><br><span style="font-size:8pt;color:#536176">PNG / JPEG</span><br><br><span class="state state-warn">スロットを追加</span></div>
+      </div>
+    </div>
+    <div class="cover-footer"><span>対象: Windows 11 x64</span><span>秘密情報を撮影・共有しないでください</span></div>
+  </div>
+</section>
+
+<!-- 2 How to use -->
+<section class="page" id="howto">
+  <div class="eyebrow">START HERE</div>
+  <h2>このPDFの使い方</h2>
+  <p class="lead">このマニュアルは、NicoFlowとOBSを初めて使う方が、Windows 11で限定公開配信を始めるための順番を示します。上から順に進めてください。</p>
+  <div class="roadmap">
+    <div><b>1. 準備</b>OS・配布物・秘密情報</div>
+    <div><b>2. OBS</b>導入・30fps・WebSocket</div>
+    <div><b>3. 接続</b>YouTube・NicoFlow</div>
+    <div><b>4. 運用</b>配信・画像・復旧</div>
+  </div>
+  <div class="section-rule"></div>
+  <div class="legend">
+    <span><i class="swatch red-swatch"></i>赤枠: クリック・入力する場所</span>
+    <span><i class="swatch blue-swatch"></i>青枠: 成功時に確認する状態</span>
+    <span><i class="swatch orange-swatch"></i>オレンジ矢印: 操作の流れ</span>
+  </div>
+  <div class="grid grid-2" style="margin-top:4mm">
+    <div class="card card-green">
+      <h3>1画面につき、1つの目的</h3>
+      <p>各ページの上部に「何をするページか」を書いています。操作後は、必ず同じページの「成功の合図」を確認してください。</p>
+    </div>
+    <div class="card card-blue">
+      <h3>困ったら「OBS を表示」</h3>
+      <p>OBSの画面が見えなくても、NicoFlowを終了する必要はありません。<span class="chip blue">OBS を表示</span>が常時の復旧操作です。</p>
+    </div>
+  </div>
+  <div class="note"><strong>最初の確認は限定公開で:</strong> 公開範囲は「限定公開」にし、映像、コメント、画像差し替え、終了動作を確認してから本番用の配信枠を作ります。</div>
+  <h3 style="margin-top:5mm">このガイドで守る3つの約束</h3>
+  <ul class="checklist">
+    <li>OBSのストリームキー、WebSocketパスワード、overlay tokenをスクリーンショットへ残さない。</li>
+    <li>OBSの更新・権限・終了確認などの画面は、NicoFlowに任せず自分で読んで操作する。</li>
+    <li>NicoFlowが起動したOBSだけが終了対象。自分で起動したOBSは残る。</li>
+  </ul>
+  <div class="footer"><span>NicoFlow Windows 11 導入・運用ガイド</span><span class="page-no">2</span></div>
+</section>
+
+<!-- 3 TOC -->
+<section class="page" id="toc">
+  <div class="eyebrow">CONTENTS</div>
+  <h2>目次</h2>
+  <p class="lead">まずは第1章から順に。日常運用だけを知りたい場合は、第10章以降を参照してください。</p>
+  <div class="toc">
+    <div class="toc-group">
+      <h3>導入</h3>
+      <div class="toc-item"><span><strong>1. NicoFlowとOBSの役割</strong></span><span>4</span></div>
+      <div class="toc-item"><span><strong>2. 配信前の準備</strong></span><span>5</span></div>
+      <div class="toc-item"><span><strong>3. 配布物とSHA-256の確認</strong></span><span>6</span></div>
+      <div class="toc-item"><span><strong>4. OBSをインストールする</strong></span><span>7</span></div>
+      <div class="toc-item"><span><strong>5. OBSの初期画面</strong></span><span>8</span></div>
+      <div class="toc-item"><span><strong>6. OBS映像を30fpsにする</strong></span><span>10</span></div>
+      <div class="toc-item"><span><strong>7. OBS出力と音声</strong></span><span>11</span></div>
+      <div class="toc-item"><span><strong>8. YouTube配信先を設定する</strong></span><span>13</span></div>
+      <div class="toc-item"><span><strong>9. WebSocketとファイアウォール</strong></span><span>14</span></div>
+    </div>
+    <div class="toc-group">
+      <h3>配信開始</h3>
+      <div class="toc-item"><span><strong>10. YouTube Studioで枠を作る</strong></span><span>16</span></div>
+      <div class="toc-item"><span><strong>11. ストリームキーを安全に扱う</strong></span><span>17</span></div>
+      <div class="toc-item"><span><strong>12. NicoFlowを起動する</strong></span><span>18</span></div>
+      <div class="toc-item"><span><strong>13. OBSを自動起動・表示する</strong></span><span>19</span></div>
+      <div class="toc-item"><span><strong>14. コメントをOBSへ流す</strong></span><span>21</span></div>
+      <div class="toc-item"><span><strong>15. 配信を準備・開始する</strong></span><span>22</span></div>
+      <h3 style="margin-top:4mm">運用</h3>
+      <div class="toc-item"><span><strong>16. 画像スロットを追加する</strong></span><span>23</span></div>
+      <div class="toc-item"><span><strong>17. 画像の合わせ方</strong></span><span>24</span></div>
+      <div class="toc-item"><span><strong>18. 配信中の差し替えと履歴</strong></span><span>25</span></div>
+      <div class="toc-item"><span><strong>19. 日常運用と負荷確認</strong></span><span>26</span></div>
+      <div class="toc-item"><span><strong>20. 復旧・終了・困ったとき</strong></span><span>27</span></div>
+      <div class="toc-item"><span><strong>21. 1ページチェックリスト</strong></span><span>31</span></div>
+      <div class="toc-item"><span><strong>22. 実機検証とBlocked</strong></span><span>32</span></div>
+    </div>
+  </div>
+  <div class="note" style="margin-top:7mm"><strong>ページ番号:</strong> 本書はWindows 11 x64向けです。Windows 10、OBS 29/32、音声入り配信、コード署名など、実測していない項目は末尾にBlockedとして残しています。</div>
+  <div class="footer"><span>目次</span><span class="page-no">3</span></div>
+</section>
+
+<!-- 4 Roles -->
+<section class="page" id="roles">
+  <div class="eyebrow">CHAPTER 1</div>
+  <h2>NicoFlowとOBSの役割</h2>
+  <p class="lead">3つのソフトが、それぞれ別の仕事を担当します。NicoFlowは映像を直接YouTubeへ送りません。OBSは別プロセスとして動き、NicoFlowはWebSocketで操作します。</p>
+  <div class="flow">
+    <div class="flow-box"><b>YouTube Studio</b><span>配信枠と公開範囲</span></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-box"><b>NicoFlow</b><span>OBS操作・コメント・画像履歴</span></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-box"><b>OBS Studio</b><span>映像をまとめてYouTubeへ送信</span></div>
+  </div>
+  <div class="grid grid-3">
+    <div class="card card-blue">
+      <div class="icon blue">YT</div>
+      <h3>YouTube Studio</h3>
+      <p>配信枠、限定公開、タイトル、ストリームキーを管理します。NicoFlowはYouTubeへログインしません。</p>
+    </div>
+    <div class="card card-green">
+      <div class="icon">NF</div>
+      <h3>NicoFlow</h3>
+      <p>OBSを起動・接続し、配信開始、コメント表示、画像差し替え、診断を担当します。</p>
+    </div>
+    <div class="card card-amber">
+      <div class="icon orange">OBS</div>
+      <h3>OBS Studio</h3>
+      <p>シーン、映像、音声、配信先、ブラウザソースを保持し、実際の映像を送信します。</p>
+    </div>
+  </div>
+  <div class="section-rule"></div>
+  <div class="two-col">
+    <div>
+      <h3>NicoFlowの安全設計</h3>
+      <ul class="mini-list">
+        <li>OBSへlibobsを埋め込まない。</li>
+        <li>OBSのモーダルを自動操作しない。</li>
+        <li>WebSocketパスワードを取得・保存・表示しない。</li>
+        <li>ストリームキーやoverlay tokenを保存・表示しない。</li>
+      </ul>
+    </div>
+    <div>
+      <h3>覚える状態表示</h3>
+      <p><span class="state state-blue">起動中</span> <span class="state state-blue">接続中</span> <span class="state state-ok">接続済み</span></p>
+      <p><span class="state state-warn">OBS 側の確認が必要</span> <span class="state state-warn">再接続中</span></p>
+      <p class="small">「接続済み / シーン名」になれば、配信操作の準備ができています。</p>
+    </div>
+  </div>
+  <div class="footer"><span>第1章 役割</span><span class="page-no">4</span></div>
+</section>
+
+<!-- 5 Preflight -->
+<section class="page" id="preflight">
+  <div class="eyebrow">CHAPTER 2</div>
+  <h2>配信前の準備</h2>
+  <p class="lead">最初に、Windowsの種類、OBS、YouTube Live、WebView2を確認します。ここで不足があると、後半の接続画面で止まりやすくなります。</p>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>必要なもの</h3>
+      <ul class="checklist">
+        <li>Windows 11 x64</li>
+        <li>OBS Studio 28以降</li>
+        <li>WebView2 Runtime</li>
+        <li>YouTube Liveを利用できるアカウント</li>
+        <li>NicoFlowのNSISインストーラまたはポータブルEXE</li>
+        <li>配信に使う画像（PNG / JPEG）</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>確認しておく設定</h3>
+      <table>
+        <tr><th>項目</th><th>推奨</th></tr>
+        <tr><td>公開範囲</td><td>限定公開</td></tr>
+        <tr><td>FPS</td><td>30</td></tr>
+        <tr><td>解像度</td><td>1920×1080</td></tr>
+        <tr><td>WebSocket</td><td>有効 / 認証オフ / 4455</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="note"><strong>WindowsとOBSは同じユーザーで実行:</strong> 管理者権限のOBSと通常権限のNicoFlowを混在させると、loopback接続やウィンドウ復旧が不安定になります。</div>
+  <h3 style="margin-top:5mm">画面撮影・ログ共有の前に</h3>
+  <div class="grid grid-3">
+    <div class="card card-red"><h3>残さない</h3><p>ストリームキー<br>WebSocketパスワード<br>overlay token</p></div>
+    <div class="card card-red"><h3>隠す</h3><p>メールアドレス<br>視聴者名<br>ユーザー名を含むパス</p></div>
+    <div class="card card-green"><h3>残してよい</h3><p>バージョン<br>エラーコード<br>状態表示<br>再現手順</p></div>
+  </div>
+  <div class="footer"><span>第2章 準備</span><span class="page-no">5</span></div>
+</section>
+
+<!-- 6 Download/hash -->
+<section class="page" id="download">
+  <div class="eyebrow">CHAPTER 3</div>
+  <h2>配布物とSHA-256の確認</h2>
+  <p class="lead">ダウンロードしたファイルが途中で壊れていないか、配布元と同じ内容かを確認します。現在のWindows版は未署名です。SmartScreenの警告を無条件に回避せず、配布元とハッシュを確認してください。</p>
+  <ol class="steps">
+    <li><span class="num">1</span><div class="step-body"><b>配布元から2つのファイルを取得</b><br><span class="chip">NicoFlow_0.1.0_x64.exe</span><span class="chip">SHA256SUMS</span></div></li>
+    <li><span class="num">2</span><div class="step-body"><b>2つのファイルを同じフォルダへ置く</b><br>例: ダウンロードフォルダ</div></li>
+    <li><span class="num">3</span><div class="step-body"><b>PowerShellを開く</b><br><span class="kbd">Windows</span> + <span class="kbd">X</span> から「ターミナル」または「PowerShell」を選びます。</div></li>
+    <li><span class="num">4</span><div class="step-body"><b>ハッシュを表示する</b>
+      <pre>Get-FileHash .\NicoFlow_0.1.0_x64.exe -Algorithm SHA256</pre>
+    </div></li>
+    <li><span class="num">5</span><div class="step-body"><b>SHA256SUMSの値と一致するか比べる</b><br>大文字・小文字は区別しません。64文字が完全に一致すればOKです。</div></li>
+  </ol>
+  <div class="success"><strong>成功の合図:</strong> PowerShellの <code>Hash</code> とSHA256SUMSの値が同じ。値が違うファイルは起動しないでください。</div>
+  <div class="two-col">
+    <div class="card card-blue">
+      <h3>NSISインストーラ</h3>
+      <p>通常はこちら。スタートメニューとアンインストール情報が作られ、初心者向けです。</p>
+      <p><span class="chip blue">主経路</span></p>
+    </div>
+    <div class="card card-amber">
+      <h3>ポータブルEXE</h3>
+      <p>インストールせずに起動する予備経路。設定保存先は通常版と同じです。</p>
+      <p><span class="chip">付録</span></p>
+    </div>
+  </div>
+  <div class="footer"><span>第3章 配布物</span><span class="page-no">6</span></div>
+</section>
+
+<!-- 7 OBS install -->
+<section class="page" id="obs-install">
+  <div class="eyebrow">CHAPTER 4</div>
+  <h2>OBSをインストールする</h2>
+  <p class="lead">OBS公式配布物を使い、標準のインストール先へ導入します。UACやSmartScreenが出たら、発行元とファイルを確認して、自分の判断で操作してください。</p>
+  <ol class="steps">
+    <li><span class="num">1</span><div class="step-body"><b>OBS公式サイトからWindows x64版を取得</b><br>ファイル名に <code>Windows-x64</code> を含むインストーラを選びます。</div></li>
+    <li><span class="num">2</span><div class="step-body"><b>インストーラをダブルクリック</b><br>Windowsのアクセス許可画面が出たら、発行元を確認して手動で許可します。</div></li>
+    <li><span class="num">3</span><div class="step-body"><b>セットアップ画面で「Next」を押す</b><br>ライセンスを確認し、インストール先は標準のまま進めます。</div></li>
+    <li><span class="num">4</span><div class="step-body"><b>「Install」を押して完了まで待つ</b><br>完了画面で「Launch OBS Studio」を選ぶと、そのまま初回起動できます。</div></li>
+    <li><span class="num">5</span><div class="step-body"><b>標準パスを確認</b>
+      <pre>C:\Program Files\obs-studio\bin\64bit\obs64.exe</pre>
+    </div></li>
+  </ol>
+  <div class="dangerbox"><strong>写真撮影の制約:</strong> 本PDF作成時、WindowsのUAC画面は自動操作していません。OBSインストーラの画面キャプチャはBlockedです。設定画面は実際のWindows 11 / OBS 33.0.3で撮影しています。</div>
+  <div class="grid grid-2">
+    <div class="card card-red"><h3>自動操作しない画面</h3><p>UAC、SmartScreen、更新確認、権限、終了確認、クラッシュ復旧。内容を読んで自分で選びます。</p></div>
+    <div class="card card-green"><h3>インストール後の確認</h3><p>OBSが起動すること、<code>obs64.exe</code>の場所、バージョンが28以降であることを確認します。</p></div>
+  </div>
+  <div class="footer"><span>第4章 OBS導入</span><span class="page-no">7</span></div>
+</section>
+
+<!-- 8 OBS main -->
+<section class="page" id="obs-main">
+  <div class="eyebrow">CHAPTER 5</div>
+  <h2>OBSの初期画面を確認する</h2>
+  <p class="lead">OBSを起動すると、シーン、ソース、プレビュー、音声ミキサー、コントロールが並びます。最初は画面の役割だけ覚えれば大丈夫です。</p>
+  <div class="figure medium"><img src="../screens-annotated/01_obs_main.png" alt="OBSメイン画面"><p class="caption">Windows 11 / OBS 33.0.3のメイン画面。設定は右下の歯車から開きます。</p></div>
+  <div class="grid grid-3">
+    <div class="card card-blue"><h3>シーン</h3><p>配信の場面を切り替える単位。「ゲーム」「休憩」など。</p></div>
+    <div class="card card-blue"><h3>ソース</h3><p>画面、カメラ、画像、ブラウザなどを重ねる部品。</p></div>
+    <div class="card card-green"><h3>設定</h3><p>右下の歯車。映像、出力、音声、配信先、WebSocketを設定。</p></div>
+  </div>
+  <div class="note"><strong>最初の操作:</strong> 右下の歯車を押し、次のページの「自動構成ウィザード」を確認します。すでにOBSを使っている場合は、自動構成を実行せず、既存のシーンと配信先を保持してください。</div>
+  <div class="footer"><span>第5章 OBS初期画面</span><span class="page-no">8</span></div>
+</section>
+
+<!-- 9 OBS autoconfig -->
+<section class="page" id="autoconfig">
+  <div class="eyebrow">CHAPTER 5 CONTINUED</div>
+  <h2>自動構成ウィザードを使う</h2>
+  <p class="lead">初めてOBSを使う場合だけ、自動構成ウィザードで配信向けの基本設定を作れます。すでにシーンや配信先を設定済みなら、この操作は不要です。</p>
+  <div class="figure medium"><img src="../screens-annotated/02_obs_autoconfig.png" alt="OBS自動構成ウィザード"><p class="caption">「使用目的」を確認し、開始またはキャンセルを選ぶ画面。番号は本書の操作説明に対応します。</p></div>
+  <ol class="steps">
+    <li><span class="num">1</span><div class="step-body"><b>「配信のため」を選ぶ</b><br>録画だけが目的なら「録画のため」でも構いません。迷う場合は配信のため。</div></li>
+    <li><span class="num">2</span><div class="step-body"><b>「次へ」を押してテストを行い、最後に「適用」</b><br>所要時間や負荷に合わせて、OBSが映像と出力の候補を選びます。</div></li>
+    <li><span class="num">3</span><div class="step-body"><b>本書の推奨値と違う場合は、次のページから手動で調整</b><br>特にFPSは30が推奨です。</div></li>
+  </ol>
+  <div class="success"><strong>成功の合図:</strong> ウィザードを閉じた後、OBSのプレビューが表示され、設定 > 映像を開けること。</div>
+  <div class="footer"><span>第5章 OBS初期画面</span><span class="page-no">9</span></div>
+</section>
+
+<!-- 10 Video -->
+<section class="page" id="video">
+  <div class="eyebrow">CHAPTER 6</div>
+  <h2>映像を 30fps にする</h2>
+  <p class="lead">最初は <strong>1920×1080 / 30fps</strong> を推奨します。60fpsは、30fpsで10分以上安定してから最後に試します。</p>
+  <div class="figure medium"><img src="../screens-annotated/03_obs_video.png" alt="OBS映像設定"><p class="caption">設定 > 映像。赤枠の3項目を順に確認します。</p></div>
+  <div class="grid grid-3">
+    <div class="card"><h3>1. 基本解像度</h3><p><code>1920×1080</code><br>シーンのキャンバスサイズ。</p></div>
+    <div class="card"><h3>2. 出力解像度</h3><p><code>1920×1080</code><br>重い場合は<code>1280×720</code>。</p></div>
+    <div class="card card-red"><h3>3. FPS</h3><p><code>30</code><br>最初は必ず30fps。</p></div>
+  </div>
+  <div class="dangerbox"><strong>60fpsの実測警告:</strong> Windows 11 / QuickSync H.264 / 10,000kbpsの60fps測定で、OBSのエンコーダー負荷警告とスキップ12.2%が発生しました。NicoFlowの不具合ではありません。30fpsで安定確認後にのみ60fpsを使ってください。</div>
+  <div class="footer"><span>第6章 OBS映像</span><span class="page-no">10</span></div>
+</section>
+
+<!-- 11 Output -->
+<section class="page" id="output">
+  <div class="eyebrow">CHAPTER 7</div>
+  <h2>出力とエンコーダーを確認する</h2>
+  <p class="lead">配信のビットレート、エンコーダー、保存先を確認します。表示名はPCのGPUやOBSの版によって変わります。</p>
+  <div class="figure medium"><img src="../screens-annotated/04_obs_output.png" alt="OBS出力設定"><p class="caption">設定 > 出力。赤枠の値は一例です。ハードウェアに合う項目が選ばれていれば問題ありません。</p></div>
+  <table>
+    <tr><th>項目</th><th>目安</th><th>判断</th></tr>
+    <tr><td>映像ビットレート</td><td>6,000 Kbps前後</td><td>回線とYouTubeの推奨値に合わせる</td></tr>
+    <tr><td>エンコーダー</td><td>QuickSync / NVENC / AMFなど</td><td>利用可能なハードウェアを選ぶ</td></tr>
+    <tr><td>プリセット</td><td>高速寄り</td><td>重い場合はさらに高速へ</td></tr>
+  </table>
+  <div class="note"><strong>「保存先」は秘密情報ではありません。</strong> ただし画面共有時はユーザー名を含むフルパスを隠してください。本書では黒帯でマスクしています。</div>
+  <div class="footer"><span>第7章 OBS出力</span><span class="page-no">11</span></div>
+</section>
+
+<!-- 12 Audio -->
+<section class="page" id="audio">
+  <div class="eyebrow">CHAPTER 7 CONTINUED</div>
+  <h2>音声を確認する</h2>
+  <p class="lead">音声入り配信は初版の検証対象外です。このページは、OBSの初期設定を壊さないための確認です。</p>
+  <div class="figure medium"><img src="../screens-annotated/05_obs_audio.png" alt="OBS音声設定"><p class="caption">設定 > 音声。サンプリングレートは48 kHz、チャンネルはステレオが基本です。</p></div>
+  <div class="grid grid-3">
+    <div class="card"><h3>1. サンプリング</h3><p><code>48 kHz</code><br>配信で一般的な設定。</p></div>
+    <div class="card"><h3>2. デスクトップ音声</h3><p>ゲーム音やBGMを配信する場合に使用。</p></div>
+    <div class="card"><h3>3. マイク</h3><p>必要時だけ。使わないならミュート。</p></div>
+  </div>
+  <div class="note"><strong>音声を出す前に:</strong> OBSの音声ミキサーでメーターが動くこと、YouTube側で音声が聞こえることを限定公開で確認してください。音声の品質・遅延は本PDFの検証範囲外です。</div>
+  <div class="footer"><span>第7章 OBS音声</span><span class="page-no">12</span></div>
+</section>
+
+<!-- 13 Stream destination -->
+<section class="page" id="stream-dest">
+  <div class="eyebrow">CHAPTER 8</div>
+  <h2>YouTubeの配信先を選ぶ</h2>
+  <p class="lead">OBSの設定 > 配信で「YouTube - RTMPS」を選びます。ストリームキーは次のページの注意を読んでから入力してください。</p>
+  <div class="figure medium"><img src="../screens-annotated/06_obs_youtube_service.png" alt="OBS YouTube配信先"><p class="caption">設定 > 配信。サービスとサーバーを確認する画面です。</p></div>
+  <ol class="steps">
+    <li><span class="num">1</span><div class="step-body"><b>サービスを「YouTube - RTMPS」にする</b><br>一覧にない場合は「カスタム」を使います。</div></li>
+    <li><span class="num">2</span><div class="step-body"><b>サーバーを「Primary YouTube ingest server」にする</b><br>通常はこのままでOKです。</div></li>
+    <li><span class="num">3</span><div class="step-body"><b>次のページでストリームキーを入力する</b><br>このPDFにはキーを掲載しません。</div></li>
+  </ol>
+  <div class="success"><strong>成功の合図:</strong> YouTube Studioの配信枠とOBSの配信先が同じチャンネルを指している。ストリームキーは画面に残さない。</div>
+  <div class="footer"><span>第8章 配信先</span><span class="page-no">13</span></div>
+</section>
+
+<!-- 14 WebSocket -->
+<section class="page" id="websocket">
+  <div class="eyebrow">CHAPTER 9</div>
+  <h2>WebSocketを有効にする</h2>
+  <p class="lead">NicoFlowはOBSの <strong>127.0.0.1:4455</strong> へ接続します。OBSの「ツール > WebSocket サーバー設定」で、サーバーを有効にし、認証をオフにします。</p>
+  <div class="safe-diagram">
+    <div class="safe-row"><div class="safe-label">WebSocket サーバー</div><div class="safe-field">有効 <span class="chip" style="margin-left:auto">ON</span></div><div class="safe-note">必須</div></div>
+    <div class="safe-row"><div class="safe-label">認証を有効にする</div><div class="safe-field">オフ <span class="chip" style="margin-left:auto">OFF</span></div><div class="safe-note">NicoFlow用</div></div>
+    <div class="safe-row"><div class="safe-label">サーバーポート</div><div class="safe-field">4455</div><div class="safe-note">通常値</div></div>
+  </div>
+  <ol class="steps">
+    <li><span class="num">1</span><div class="step-body"><b>OBSの「ツール」メニューを開く</b></div></li>
+    <li><span class="num">2</span><div class="step-body"><b>「WebSocket サーバー設定」を選ぶ</b></div></li>
+    <li><span class="num">3</span><div class="step-body"><b>サーバーを有効、認証をオフ、ポート4455にする</b></div></li>
+    <li><span class="num">4</span><div class="step-body"><b>「OK」を押してOBSへ戻る</b></div></li>
+  </ol>
+  <div class="dangerbox"><strong>パスワードは扱いません:</strong> NicoFlowはWebSocketパスワードを取得・保存・表示しません。認証がオンのままなら「OBS 側の確認が必要」になります。「OBS を表示」から自分で設定してください。</div>
+  <div class="footer"><span>第9章 WebSocket</span><span class="page-no">14</span></div>
+</section>
+
+<!-- 15 Firewall -->
+<section class="page" id="firewall">
+  <div class="eyebrow">CHAPTER 9 CONTINUED</div>
+  <h2>Windowsファイアウォールの画面</h2>
+  <p class="lead">NicoFlowとOBSは同じPCのloopback通信を使います。通常は外部ネットワークへの公開許可は不要です。</p>
+  <div class="figure medium"><img src="../screens-annotated/08_windows_firewall.png" alt="Windowsファイアウォールの画面"><p class="caption">Windowsセキュリティの許可画面。勝手に「許可」を押さず、利用目的と配布元を確認します。</p></div>
+  <div class="grid grid-2">
+    <div class="card card-green">
+      <h3>同じPCで使う場合</h3>
+      <p>NicoFlowとOBSは<code>127.0.0.1</code>で通信します。外部公開が不要なら「キャンセル」を選び、loopback接続が維持されることを確認します。</p>
+    </div>
+    <div class="card card-red">
+      <h3>許可を求められたら</h3>
+      <p>「パブリック」と「プライベート」の両方を許可すると、外部から到達できる可能性があります。理由が分からない場合は許可しないでください。</p>
+    </div>
+  </div>
+  <div class="note"><strong>Blocked:</strong> 本PDF作成時、Windowsのセキュリティ画面は自動操作していません。実画面の撮影のみ行い、選択は利用者が行います。</div>
+  <div class="footer"><span>第9章 通信</span><span class="page-no">15</span></div>
+</section>
+
+<!-- 16 YouTube Studio -->
+<section class="page" id="youtube-studio">
+  <div class="eyebrow">CHAPTER 10</div>
+  <h2>YouTube Studioで限定公開枠を作る</h2>
+  <p class="lead">最初の確認は限定公開で行います。視聴者へ影響が出る操作なので、配信開始・停止の前に目的と影響を確認してください。</p>
+  <div class="flow">
+    <div class="flow-box"><b>作成</b><span>ライブ配信を開始</span></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-box"><b>エンコーダ配信</b><span>ストリームを選ぶ</span></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-box"><b>限定公開</b><span>枠を作成</span></div>
+  </div>
+  <ol class="steps">
+    <li><span class="num">1</span><div class="step-body"><b>YouTube Studioを開く</b><br>配信に使うチャンネルを選びます。</div></li>
+    <li><span class="num">2</span><div class="step-body"><b>右上の「作成」から「ライブ配信を開始」</b><br>チャンネルでライブ配信が有効か確認します。</div></li>
+    <li><span class="num">3</span><div class="step-body"><b>「エンコーダ配信」または「ストリーム」を選ぶ</b></div></li>
+    <li><span class="num">4</span><div class="step-body"><b>タイトル、説明、サムネイル、公開範囲を設定</b><br>公開範囲は<strong>限定公開</strong>を選びます。</div></li>
+    <li><span class="num">5</span><div class="step-body"><b>配信枠を作成し、ストリームURLとキーを確認</b><br>キーはOBSだけに入力します。</div></li>
+  </ol>
+  <div class="success"><strong>成功の合図:</strong> YouTube Studioに配信枠が作成され、OBSへ貼り付けるストリームキーの欄があること。</div>
+  <div class="footer"><span>第10章 YouTube Studio</span><span class="page-no">16</span></div>
+</section>
+
+<!-- 17 Stream key safety -->
+<section class="page" id="stream-key">
+  <div class="eyebrow">CHAPTER 11</div>
+  <h2>ストリームキーを安全に扱う</h2>
+  <p class="lead">ストリームキーは、あなたのYouTubeチャンネルへ映像を送るための秘密の値です。OBSへは入力しますが、PDF、スクリーンショット、SNS、問い合わせへ掲載しません。</p>
+  <div class="safe-diagram">
+    <div class="safe-row"><div class="safe-label">YouTube Studio</div><div class="safe-field">ストリームキー <span class="masked">••••••••••••</span></div><div class="safe-note">コピーする</div></div>
+    <div class="safe-row"><div class="safe-label">OBS</div><div class="safe-field"><span>ストリームキー欄</span><span class="masked" style="margin-left:auto">••••••••••••</span></div><div class="safe-note">貼り付ける</div></div>
+    <div class="safe-row"><div class="safe-label">PDF / SNS / Issue</div><div class="safe-field" style="background:#3b1717;border-color:#8b3d3d">掲載しない</div><div class="safe-note">共有禁止</div></div>
+  </div>
+  <div class="grid grid-2">
+    <div class="card card-red"><h3>キーが漏れたら</h3><p>すぐYouTube Studioでキーをリセットし、OBSへ新しいキーを貼り直してください。</p></div>
+    <div class="card card-blue"><h3>同じキーを使い回さない</h3><p>配信枠ごとにキーを確認し、画面を閉じる前にOBSの「表示」を押したまま撮影しないでください。</p></div>
+  </div>
+  <div class="note"><strong>このPDFにキーはありません:</strong> ストリームキー画面の生写真は、サービス名の混在を避けるため採用していません。YouTube選択済みの画面と安全模式図だけを使用します。</div>
+  <div class="footer"><span>第11章 秘密情報</span><span class="page-no">17</span></div>
+</section>
+
+<!-- 18 NicoFlow install -->
+<section class="page" id="nicoflow-install">
+  <div class="eyebrow">CHAPTER 12</div>
+  <h2>NicoFlowを起動する</h2>
+  <p class="lead">NSISインストーラを使うのが本線です。初回起動では、配信スタジオの「OBS Hidden Studio」がオフになっていることを確認します。</p>
+  <div class="figure tight"><img src="../screens-annotated/09_nicoflow_disabled.png" alt="OBS Hidden Studioがオフの画面"><p class="caption">初回状態。OBS Hidden Studioはオフで、既存のコメント機能はそのまま使えます。</p></div>
+  <ol class="steps">
+    <li><span class="num">1</span><div class="step-body"><b>NSIS版を起動し、配布元とSHA-256を確認</b><br>SmartScreenが出たら、発行元とハッシュを確認します。</div></li>
+    <li><span class="num">2</span><div class="step-body"><b>インストール完了後、NicoFlowを起動</b><br>初回は設定ファイルが自動で作られます。</div></li>
+    <li><span class="num">3</span><div class="step-body"><b>「配信スタジオ」を確認</b><br><span class="chip gray">OBS Hidden Studio</span>がオフなら正常です。</div></li>
+    <li><span class="num">4</span><div class="step-body"><b>ポータブル版は付録として使う</b><br>インストールできない環境での予備経路です。</div></li>
+  </ol>
+  <div class="success"><strong>成功の合図:</strong> NicoFlowのメイン画面が開き、OBS Hidden Studioのスイッチがオフ。既存のコメント受信画面も表示できる。</div>
+  <div class="footer"><span>第12章 NicoFlow起動</span><span class="page-no">18</span></div>
+</section>
+
+<!-- 19 Start OBS -->
+<section class="page" id="start-obs">
+  <div class="eyebrow">CHAPTER 13</div>
+  <h2>NicoFlowからOBSを自動起動する</h2>
+  <p class="lead">OBSを先に起動していなければ、NicoFlowがOBSを子プロセスとして起動し、準備後に裏へ隠します。</p>
+  <div class="figure medium"><img src="../screens-annotated/10_nicoflow_ready.png" alt="NicoFlowのOBS接続済み画面"><p class="caption">OBSが「接続済み / シーン」、配信が「待機中」になっている状態。</p></div>
+  <ol class="steps">
+    <li><span class="num">1</span><div class="step-body"><b>OBSを起動していないことを確認</b><br>すでに起動している場合は、ユーザー起動OBSとして扱われます。</div></li>
+    <li><span class="num">2</span><div class="step-body"><b>NicoFlowでOBS Hidden Studioをオン</b><br><span class="state state-blue">起動中</span> → <span class="state state-blue">接続中</span> → <span class="state state-ok">接続済み</span></div></li>
+    <li><span class="num">3</span><div class="step-body"><b>シーン名が出るまで待つ</b><br>最大10秒を目安にします。連打はしません。</div></li>
+    <li><span class="num">4</span><div class="step-body"><b>「配信を準備」が押せることを確認</b><br>準備に時間がかかっても「OBS を表示」は使えます。</div></li>
+  </ol>
+  <div class="note"><strong>所有OBSの意味:</strong> NicoFlowが起動したOBSは、NicoFlowの終了時に一緒に終了します。ユーザーが先に起動したOBSは終了させません。</div>
+  <div class="footer"><span>第13章 自動起動</span><span class="page-no">19</span></div>
+</section>
+
+<!-- 20 Show OBS -->
+<section class="page" id="show-obs">
+  <div class="eyebrow">CHAPTER 13 CONTINUED</div>
+  <h2>「OBS を表示」で復旧する</h2>
+  <p class="lead">OBSが見えなくなっても、NicoFlowを終了する必要はありません。「OBS を表示」は、所有OBSとユーザー起動OBSの両方で使える復旧操作です。</p>
+  <div class="flow">
+    <div class="flow-box"><b>OBSが見えない</b><span>画面が裏にある</span></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-box"><b>OBS を表示</b><span>1回だけ押す</span></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-box"><b>OBSを確認</b><span>更新・権限・シーン</span></div>
+  </div>
+  <div class="grid grid-2">
+    <div class="card card-green"><h3>所有OBS</h3><p>NicoFlowが起動したOBS。準備後に裏へ隠れても、「OBS を表示」で前面へ戻せます。</p></div>
+    <div class="card card-blue"><h3>ユーザー起動OBS</h3><p>最初から自分で起動したOBS。NicoFlowは隠さず、終了時にも残します。</p></div>
+  </div>
+  <ol class="steps">
+    <li><span class="num">1</span><div class="step-body"><b>「OBS を表示」を1回押す</b></div></li>
+    <li><span class="num">2</span><div class="step-body"><b>最大10秒待つ</b><br>終了途中の旧PIDが残っている場合、新規OBS起動まで自動再試行されます。</div></li>
+    <li><span class="num">3</span><div class="step-body"><b>更新・権限・終了確認が出たら、自分で読んで操作</b><br>NicoFlowは自動で閉じません。</div></li>
+    <li><span class="num">4</span><div class="step-body"><b>NicoFlowに戻り「配信を準備」</b><br>状態が接続済みへ戻ったことを確認します。</div></li>
+  </ol>
+  <div class="footer"><span>第13章 復旧操作</span><span class="page-no">20</span></div>
+</section>
+
+<!-- 21 Comments -->
+<section class="page" id="comments">
+  <div class="eyebrow">CHAPTER 14</div>
+  <h2>コメントをOBSへ流す</h2>
+  <p class="lead">NicoFlowで配信URLを入力し、OBSの現在シーンに「NicoFlow」ブラウザソースを作成します。</p>
+  <div class="figure tight"><img src="../screens-annotated/11_nicoflow_url.png" alt="NicoFlowの配信URLとプレビュー"><p class="caption">配信 / リプレイ URL、開始ボタン、プレビュー、流し方の設定。</p></div>
+  <div class="two-shot" style="margin-top:3mm">
+    <div class="figure"><img src="../screens-annotated/12_comment_overlay.png" alt="OBS上のコメント表示"><p class="caption">OBS上のコメント表示例。文字が流れることが成功の合図です。</p></div>
+    <div class="card card-green">
+      <h3>操作順</h3>
+      <ol class="steps" style="margin-top:2mm">
+        <li><span class="num">1</span><div class="step-body"><b>NicoFlowで「再設定」</b></div></li>
+        <li><span class="num">2</span><div class="step-body"><b>OBSにNicoFlowソースがあることを確認</b></div></li>
+        <li><span class="num">3</span><div class="step-body"><b>テストコメントを流す</b></div></li>
+        <li><span class="num">4</span><div class="step-body"><b>配信URLを入力して「開始」</b></div></li>
+      </ol>
+    </div>
+  </div>
+  <div class="note"><strong>URLは配信ごとに変わります:</strong> <code>https://www.youtube.com/live/VIDEO_ID</code>を毎回確認し、視聴者用URLへ更新してください。</div>
+  <div class="footer"><span>第14章 コメント</span><span class="page-no">21</span></div>
+</section>
+
+<!-- 22 Start stream -->
+<section class="page" id="start-stream">
+  <div class="eyebrow">CHAPTER 15</div>
+  <h2>配信を準備して開始する</h2>
+  <p class="lead">配信開始は視聴者へ影響します。公開範囲、映像、コメント、画像を確認してから実行してください。</p>
+  <div class="grid grid-2">
+    <div class="card card-blue"><h3>配信を準備</h3><p>NicoFlowがOBSのシーン、ソース、配信先を確認します。準備完了までは待機します。</p></div>
+    <div class="card card-red"><h3>配信開始</h3><p>OBSの配信を開始します。限定公開でも視聴者へ通知される場合があります。</p></div>
+  </div>
+  <div class="success">
+    <strong>開始前にこの4行を確認</strong><br>
+    OBS: 接続済み / シーン名　配信: 待機中　コメント: テスト表示OK　URL: 現在の配信URL
+  </div>
+  <ol class="steps">
+    <li><span class="num">1</span><div class="step-body"><b>YouTube Studioの配信枠が待機中か確認</b></div></li>
+    <li><span class="num">2</span><div class="step-body"><b>NicoFlowの「配信を準備」を押す</b><br>状態が準備完了になるまで待ちます。</div></li>
+    <li><span class="num">3</span><div class="step-body"><b>「配信開始」を押す</b><br>NicoFlowが配信中へ変わることを確認します。</div></li>
+    <li><span class="num">4</span><div class="step-body"><b>経過時間、ビットレート、dropを確認</b></div></li>
+    <li><span class="num">5</span><div class="step-body"><b>視聴者用URLを別タブで開き、映像とコメントを確認</b></div></li>
+  </ol>
+  <div class="dangerbox"><strong>問題があれば停止を優先:</strong> 映像切れ、ドロップ増加、コメントの秘密情報混入、音声不良があれば、公開を続けず「配信終了」を押します。</div>
+  <div class="footer"><span>第15章 配信開始</span><span class="page-no">22</span></div>
+</section>
+
+<!-- 23 Image slots -->
+<section class="page" id="image-slots">
+  <div class="eyebrow">CHAPTER 16</div>
+  <h2>画像スロットを追加する</h2>
+  <p class="lead">画像はPNGまたはJPEGを使います。NicoFlow管理の画像ソースなら、配信を再開始せずに差し替えられます。</p>
+  <table>
+    <tr><th>操作</th><th>結果</th></tr>
+    <tr><td>スロットを追加</td><td>表示名、対象シーン、管理方法を選択</td></tr>
+    <tr><td>PNG / JPEGを選択</td><td>ファイル選択ダイアログから取り込む</td></tr>
+    <tr><td>ドラッグ＆ドロップ</td><td>点線の領域へ画像を落とす</td></tr>
+    <tr><td>画像を適用</td><td>OBSの対象ソースが更新される</td></tr>
+  </table>
+  <div class="grid grid-2">
+    <div class="card card-green">
+      <h3>NicoFlow管理の画像ソース</h3>
+      <ul class="mini-list">
+        <li>履歴を保持</li>
+        <li>元画像を削除しても管理アセットで表示</li>
+        <li>apply-intentジャーナルと読み戻し</li>
+        <li>失敗時は旧画像を維持</li>
+      </ul>
+    </div>
+    <div class="card card-blue">
+      <h3>既存の画像ソースを登録</h3>
+      <p>変更を許可するチェックを入れた管理対象ソースだけを更新します。管理対象外のソースは変更しません。</p>
+    </div>
+  </div>
+  <div class="note"><strong>スロット名:</strong> 長い日本語名を付けても崩れないことをWindows表示倍率100/125/150/175%で確認済みです。表示倍率200%はBlockedです。</div>
+  <div class="footer"><span>第16章 画像スロット</span><span class="page-no">23</span></div>
+</section>
+
+<!-- 24 Fit modes -->
+<section class="page" id="fit-modes">
+  <div class="eyebrow">CHAPTER 17</div>
+  <h2>画像の合わせ方を選ぶ</h2>
+  <p class="lead">画像の縦横比をどう扱うかで見え方が変わります。配信の見た目に合う方式を選んでください。</p>
+  <div class="grid grid-3">
+    <div class="card card-blue">
+      <h3>Contain</h3>
+      <div style="height:42mm;display:flex;align-items:center;justify-content:center;background:#eef3f8;border-radius:2mm;margin:2mm 0"><div style="width:25mm;height:18mm;background:#8ab6d4;border:2px solid #1f6da9"></div></div>
+      <p>画像全体を収める。余白が出るが切れない。</p>
+    </div>
+    <div class="card card-green">
+      <h3>Cover</h3>
+      <div style="height:42mm;display:flex;align-items:center;justify-content:center;background:#eef3f8;border-radius:2mm;margin:2mm 0;overflow:hidden"><div style="width:40mm;height:26mm;background:#8ab6d4;border:2px solid #1f6da9"></div></div>
+      <p>領域を埋める。画像の端が切れることがある。</p>
+    </div>
+    <div class="card card-amber">
+      <h3>Stretch</h3>
+      <div style="height:42mm;display:flex;align-items:center;justify-content:center;background:#eef3f8;border-radius:2mm;margin:2mm 0"><div style="width:44mm;height:20mm;background:#8ab6d4;border:2px solid #1f6da9"></div></div>
+      <p>領域に合わせて伸縮する。縦横比が変わる。</p>
+    </div>
+  </div>
+  <div class="grid grid-2" style="margin-top:4mm">
+    <div class="card"><h3>中央配置</h3><p>画像を中央に置きたい場合に使用します。位置がずれたらOBSで「中央に合わせる」を確認します。</p></div>
+    <div class="card"><h3>boundsType=none</h3><p>NicoFlowの管理画像で使用されるOBS側の境界指定。通常は変更せず、NicoFlowの設定に従います。</p></div>
+  </div>
+  <div class="footer"><span>第17章 画像の合わせ方</span><span class="page-no">24</span></div>
+</section>
+
+<!-- 25 Replacement/history -->
+<section class="page" id="history">
+  <div class="eyebrow">CHAPTER 18</div>
+  <h2>配信中の差し替えと履歴</h2>
+  <p class="lead">画像差し替えは配信を停止しません。正常に適用されたかを確認し、失敗時は旧画像を維持します。</p>
+  <div class="flow">
+    <div class="flow-box"><b>画像を選択</b><span>PNG / JPEG</span></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-box"><b>管理アセットへ保存</b><span>元画像削除後も残す</span></div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-box"><b>OBSへ適用</b><span>読み戻し確認</span></div>
+  </div>
+  <div class="grid grid-2">
+    <div class="card card-green">
+      <h3>正常時</h3>
+      <p>状態が「Applied」になり、OBSの画像が切り替わります。配信は継続し、履歴には直近5世代が残ります。</p>
+    </div>
+    <div class="card card-red">
+      <h3>失敗時</h3>
+      <p>旧画像を維持し、Uncertainまたは再試行表示になります。新しい画像が表示されたと決めつけず、OBSを表示して確認します。</p>
+    </div>
+  </div>
+  <h3 style="margin-top:5mm">履歴の使い方</h3>
+  <ol class="steps">
+    <li><span class="num">1</span><div class="step-body"><b>「履歴」から過去世代を選ぶ</b></div></li>
+    <li><span class="num">2</span><div class="step-body"><b>「適用」で旧画像へ戻す</b></div></li>
+    <li><span class="num">3</span><div class="step-body"><b>OBSの表示と状態を確認</b></div></li>
+  </ol>
+  <div class="note"><strong>実測:</strong> Windows限定公開配信中に20回差し替え、失敗0回、p95 599ms、最大drop 0を確認しました。配信の再開始は0回です。</div>
+  <div class="footer"><span>第18章 差し替え</span><span class="page-no">25</span></div>
+</section>
+
+<!-- 26 Daily ops -->
+<section class="page" id="daily">
+  <div class="eyebrow">CHAPTER 19</div>
+  <h2>日常運用と負荷確認</h2>
+  <p class="lead">配信中は、コメント、画像、配信時間、ビットレート、drop、OBSの負荷を定期的に確認します。</p>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>配信中に見る場所</h3>
+      <table>
+        <tr><th>場所</th><th>見る値</th></tr>
+        <tr><td>NicoFlow 配信</td><td>配信中 / 経過時間 / drop</td></tr>
+        <tr><td>NicoFlow コメント</td><td>受信 / キュー / 表示遅延</td></tr>
+        <tr><td>OBS</td><td>出力スキップ / dropped frames</td></tr>
+        <tr><td>YouTube Studio</td><td>接続状態 / 映像プレビュー</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h3>既存機能の確認</h3>
+      <ul class="checklist">
+        <li>コメント</li>
+        <li>スーパーチャット</li>
+        <li>メンバー通知</li>
+        <li>NG</li>
+        <li>リプレイ</li>
+        <li>診断</li>
+        <li>Unicode絵文字</li>
+      </ul>
+    </div>
+  </div>
+  <div class="dangerbox"><strong>60fpsは最後:</strong> 30fpsで10分以上、OBSの出力スキップが増えないことを確認してから試します。警告が出たらすぐ30fpsへ戻し、必要なら1280×720へ下げます。</div>
+  <div class="success"><strong>安定の目安:</strong> 30fpsで10分以上、配信が継続し、dropが増えず、コメントと画像差し替えが動くこと。</div>
+  <div class="footer"><span>第19章 日常運用</span><span class="page-no">26</span></div>
+</section>
+
+<!-- 27 Recovery -->
+<section class="page" id="recovery">
+  <div class="eyebrow">CHAPTER 20</div>
+  <h2>復旧の順番</h2>
+  <p class="lead">問題が起きたら、まず「OBS を表示」と「診断」を使います。NicoFlowはOBSのモーダルを自動操作しません。</p>
+  <table class="status-table">
+    <tr><th>症状</th><th>最初にすること</th><th>次に確認</th></tr>
+    <tr><td>OBSが見えない</td><td>OBS を表示を1回押す</td><td>最大10秒待つ</td></tr>
+    <tr><td>OBS 側の確認が必要</td><td>OBS を表示</td><td>更新・権限・WebSocketを手動確認</td></tr>
+    <tr><td>接続が切れた</td><td>再接続中を待つ</td><td>OBSを表示 → 配信を準備</td></tr>
+    <tr><td>NicoFlowソースが消えた</td><td>再設定</td><td>現在シーンのソースを確認</td></tr>
+    <tr><td>コメントが出ない</td><td>テスト → 診断</td><td>URL、受信件数、OBSソース</td></tr>
+    <tr><td>画像が変わらない</td><td>OBS を表示</td><td>対象ソース、履歴、Uncertain</td></tr>
+  </table>
+  <div class="grid grid-2">
+    <div class="card card-green"><h3>自動再接続</h3><p>OBS再起動やWebSocket切断後、NicoFlowが「再接続中」へ変わります。状態が戻ってから必要なら配信を準備します。</p></div>
+    <div class="card card-red"><h3>自動で閉じない画面</h3><p>更新、権限、終了確認、セーフモード、クラッシュ復旧。内容を読んで自分で選びます。セーフモードではなく通常モードを選びます。</p></div>
+  </div>
+  <div class="note"><strong>繰り返す場合:</strong> Studioをオフにすると既存機能へ戻れます。OBSは自動終了せず、配信も自動停止しません。原因を確認した後に再有効化します。</div>
+  <div class="footer"><span>第20章 復旧</span><span class="page-no">27</span></div>
+</section>
+
+<!-- 28 Shutdown -->
+<section class="page" id="shutdown">
+  <div class="eyebrow">CHAPTER 20 CONTINUED</div>
+  <h2>安全に終了する</h2>
+  <p class="lead">最初に配信を止め、コメント受信を停止し、最後にNicoFlowを完全終了します。所有OBSとユーザー起動OBSを混同しないでください。</p>
+  <div class="two-shot">
+    <div class="host-card">
+      <span class="tag">NicoFlowが起動</span>
+      <h3>所有OBS</h3>
+      <div class="flow" style="grid-template-columns:1fr 7mm 1fr;margin:3mm 0">
+        <div class="flow-box"><b>NicoFlow終了</b><span>正常終了</span></div><div class="flow-arrow">→</div><div class="flow-box"><b>OBSも終了</b><span>子プロセスだけ</span></div>
+      </div>
+      <p class="small">トレイの「終了」を使います。ウィンドウの×だけではトレイへ残ります。</p>
+    </div>
+    <div class="host-card">
+      <span class="tag" style="background:#e9f2fd;color:#1765ae">ユーザーが起動</span>
+      <h3>既存OBS</h3>
+      <div class="flow" style="grid-template-columns:1fr 7mm 1fr;margin:3mm 0">
+        <div class="flow-box"><b>NicoFlow終了</b><span>接続だけ閉じる</span></div><div class="flow-arrow">→</div><div class="flow-box"><b>OBSは残る</b><span>自分で終了</span></div>
+      </div>
+      <p class="small">NicoFlowは無断で終了・非表示にしません。「OBS を表示」で戻せます。</p>
+    </div>
+  </div>
+  <ol class="steps" style="margin-top:4mm">
+    <li><span class="num">1</span><div class="step-body"><b>「配信終了」を押す</b><br>配信が待機中へ戻るまで確認します。</div></li>
+    <li><span class="num">2</span><div class="step-body"><b>コメントの「停止」を押す</b></div></li>
+    <li><span class="num">3</span><div class="step-body"><b>NicoFlowのトレイメニューから「終了」</b></div></li>
+    <li><span class="num">4</span><div class="step-body"><b>所有OBSだけが終了し、ユーザー起動OBSが残ることを確認</b></div></li>
+  </ol>
+  <div class="dangerbox"><strong>配信中に終了すると:</strong> 所有OBSの終了要求も行われます。配信を続けたい場合は先に「配信終了」を押してください。</div>
+  <div class="footer"><span>第20章 終了</span><span class="page-no">28</span></div>
+</section>
+
+<!-- 29 Troubleshooting A -->
+<section class="page" id="troubleshooting-a">
+  <div class="eyebrow">CHAPTER 20 CONTINUED</div>
+  <h2>困ったとき: 接続と画面</h2>
+  <p class="lead">最初にNicoFlowの「診断」を開きます。エラー文だけで判断せず、どの機能が失敗しているかを確認します。</p>
+  <div class="grid grid-2">
+    <div class="card card-red">
+      <h3>OBSが起動しない</h3>
+      <ul class="mini-list">
+        <li>OBS 28以降か</li>
+        <li>標準パスにobs64.exeがあるか</li>
+        <li>同じWindowsユーザーか</li>
+        <li>OBSを表示して更新・権限画面を手動確認</li>
+        <li>Studioをオフ／オンして再試行</li>
+      </ul>
+    </div>
+    <div class="card card-red">
+      <h3>設定が開かない</h3>
+      <ul class="mini-list">
+        <li>OBS Hidden Studioがオンか</li>
+        <li>「OBS を表示」を1回押す</li>
+        <li>更新・権限モーダルが出ていないか</li>
+        <li>NicoFlowを終了せず最大10秒待つ</li>
+      </ul>
+    </div>
+    <div class="card card-amber">
+      <h3>「OBS 側の確認が必要」</h3>
+      <p>OBSを表示し、WebSocket設定、更新、権限、終了確認を手動で確認します。NicoFlowはパスワードを取得しません。</p>
+    </div>
+    <div class="card card-amber">
+      <h3>WebSocket認証失敗</h3>
+      <p>OBSの「ツール > WebSocket サーバー設定」で認証をオフ、ポート4455を確認します。パスワードをPDF・ログへ貼らないでください。</p>
+    </div>
+  </div>
+  <div class="note"><strong>起動時のターミナルが複数出る場合:</strong> 2026-12-12に古い<code>dist/windows</code>ビルドの<code>tasklist.exe</code>呼び出しが原因で発生した履歴があります。最新ビルドでは子プロセス列挙をToolhelp32へ変更し、更新版でターミナル・CMD・PowerShellの子プロセス0件を確認しています。起動するEXEのSHA-256を確認してください。</div>
+  <div class="footer"><span>第20章 トラブル1</span><span class="page-no">29</span></div>
+</section>
+
+<!-- 30 Troubleshooting B -->
+<section class="page" id="troubleshooting-b">
+  <div class="eyebrow">CHAPTER 20 CONTINUED</div>
+  <h2>困ったとき: コメント・画像・負荷</h2>
+  <p class="lead">NicoFlowのプレビューとOBSの表示を別々に確認すると、原因の場所を切り分けられます。</p>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>NicoFlowのプレビューにも出ない</h3>
+      <ol class="steps">
+        <li><span class="num">1</span><div class="step-body">現在の配信URLか確認</div></li>
+        <li><span class="num">2</span><div class="step-body">配信が終了していないか確認</div></li>
+        <li><span class="num">3</span><div class="step-body">診断のネットワーク・ページ取得を確認</div></li>
+        <li><span class="num">4</span><div class="step-body">テストコメントで切り分け</div></li>
+      </ol>
+    </div>
+    <div class="card">
+      <h3>プレビューに出るがOBSに出ない</h3>
+      <ul class="mini-list">
+        <li>NicoFlowソースが現在シーンにある</li>
+        <li>他のソースに隠れていない</li>
+        <li>サイズがOBSキャンバスに合う</li>
+        <li>背景が透明</li>
+        <li>非アクティブ時にシャットダウンが無効</li>
+      </ul>
+    </div>
+    <div class="card card-amber">
+      <h3>Unicode絵文字・日本語パス</h3>
+      <p>OSのカラー絵文字フォントで表示されます。画像パスはcanonicalize済みの絶対パスとしてOBSへ渡します。ドライブ文字、UNC、空白、日本語パスを確認します。</p>
+    </div>
+    <div class="card card-red">
+      <h3>エンコーダー負荷</h3>
+      <p>OBSの警告はNicoFlowのエラーではありません。30fpsへ戻し、必要なら1280×720と高速プリセットへ下げます。</p>
+    </div>
+  </div>
+  <div class="dangerbox"><strong>問い合わせ時に載せないもの:</strong> ストリームキー、WebSocketパスワード、OBS用URL、overlay token、メールアドレス、視聴者名、コメント本文の個人情報。</div>
+  <div class="footer"><span>第20章 トラブル2</span><span class="page-no">30</span></div>
+</section>
+
+<!-- 31 Checklist -->
+<section class="page" id="checklist">
+  <div class="eyebrow">QUICK REFERENCE</div>
+  <h2>1ページ運用チェックリスト</h2>
+  <p class="lead">配信前に印刷して使える最終確認です。チェックできない項目がある状態で「公開」へ変更しないでください。</p>
+  <div class="grid grid-2">
+    <div class="card">
+      <h3>配信前</h3>
+      <ul class="checklist">
+        <li>Windows 11 x64 / WebView2 / OBS 28以降</li>
+        <li>OBS標準パスと起動を確認</li>
+        <li>OBS: 1920×1080 / 30fps</li>
+        <li>OBS: WebSocket有効・認証オフ・4455</li>
+        <li>YouTube: 限定公開・現在の配信枠</li>
+        <li>OBS: YouTube - RTMPS / キー入力済み</li>
+        <li>OBS: シーン、映像、音声、NicoFlowソース</li>
+        <li>NicoFlow: OBS接続済み / シーン名</li>
+        <li>NicoFlow: テストコメントがOBSに出る</li>
+        <li>画像: 選択またはD&D / 適用OK</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>配信中</h3>
+      <ul class="checklist">
+        <li>NicoFlow: 配信中 / 経過時間 / drop</li>
+        <li>OBS: エンコーダー負荷なし</li>
+        <li>YouTube: 映像プレビュー更新</li>
+        <li>コメント: 受信とOBS表示</li>
+        <li>画像: 配信を止めず差し替え</li>
+        <li>秘密情報が画面に出ていない</li>
+        <li>視聴者URLを別タブで確認</li>
+      </ul>
+      <h3 style="margin-top:4mm">終了</h3>
+      <ul class="checklist">
+        <li>配信終了 → 待機中</li>
+        <li>コメント停止</li>
+        <li>トレイからNicoFlow終了</li>
+        <li>所有OBSのみ終了 / ユーザーOBS維持</li>
+      </ul>
+    </div>
+  </div>
+  <div class="success" style="margin-top:4mm"><strong>覚えておく一文:</strong> 見えなくなったら「OBS を表示」。秘密情報は「撮らない・貼らない・共有しない」。</div>
+  <div class="footer"><span>1ページチェックリスト</span><span class="page-no">31</span></div>
+</section>
+
+<!-- 32 Verification -->
+<section class="page" id="verification">
+  <div class="eyebrow">APPENDIX</div>
+  <h2>実機検証とBlocked</h2>
+  <p class="lead">このPDFはWindows 11実機の画面と受け入れ記録を用いて作成しました。未検証項目はPassへ読み替えず、Blockedとして残します。</p>
+  <table>
+    <tr><th>項目</th><th>結果</th><th>実測・備考</th></tr>
+    <tr><td>Windows 11</td><td><span class="state state-ok">Pass</span></td><td>Windows 11 23H2 build 22631.2861 x64</td></tr>
+    <tr><td>OBS</td><td><span class="state state-ok">Pass</span></td><td>28.1.2 / 30.2.3 / 31.1.2 / 33.0.3で接続・画像操作</td></tr>
+    <tr><td>限定公開配信</td><td><span class="state state-ok">Pass</span></td><td>34分43秒、画像差し替え20回、drop最大0</td></tr>
+    <tr><td>実コメント</td><td><span class="state state-ok">Pass</span></td><td>YouTubeから受信し、OBS browser source上に表示</td></tr>
+    <tr><td>表示倍率</td><td><span class="state state-ok">Pass</span></td><td>100 / 125 / 150 / 175%</td></tr>
+    <tr><td>表示倍率200%</td><td><span class="state state-red">Blocked</span></td><td>選択肢がなく未検証</td></tr>
+    <tr><td>OBS 29 / 32</td><td><span class="state state-red">Blocked</span></td><td>対象実機バイナリを用意していない</td></tr>
+    <tr><td>音声入り配信</td><td><span class="state state-red">Blocked</span></td><td>音声品質・遅延は未検証</td></tr>
+    <tr><td>コード署名・更新</td><td><span class="state state-red">Blocked</span></td><td>証明書・正式リリース手順が未提供</td></tr>
+    <tr><td>OBSインストーラ画面</td><td><span class="state state-red">Blocked</span></td><td>UACを自動操作しないため未撮影</td></tr>
+  </table>
+  <div class="grid grid-2">
+    <div class="card card-green"><h3>配布物</h3><p>Windows x64アプリ<br><span class="tiny">SHA-256: 414F26F8...D90E48</span></p><p>NSISインストーラ<br><span class="tiny">SHA-256: 343AF8A1...1222A8</span></p></div>
+    <div class="card card-amber"><h3>正式リリース判定</h3><p>正常経路は実機確認済みですが、Windows 10、OBS 29/32、音声、DPI 200%、所有OBS配信中の完全終了E2E、署名・更新・ロールバックが未完了のため、正式リリース可能とは判定しません。</p></div>
+  </div>
+  <div class="note"><strong>再確認の条件:</strong> 署名証明書、Windows 10実機、OBS 29/32、DPI 200%、音声入力、配信中の終了E2Eを用意できた時点で、受け入れ記録とテスト計画を更新してください。</div>
+  <div class="footer"><span>実機検証とBlocked</span><span class="page-no">32</span></div>
+</section>
+
+</body>
+</html>
