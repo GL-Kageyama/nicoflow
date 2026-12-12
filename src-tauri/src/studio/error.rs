@@ -44,6 +44,10 @@ pub enum StudioError {
     StreamStopFailed(String),
     #[error("unsupported window operation")]
     WindowUnsupported,
+    #[error("video operation failed: {0}")]
+    Video(&'static str),
+    #[error("video protocol failed: {0}")]
+    VideoProtocol(String),
     #[error("I/O failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("OBS protocol failed: {0}")]
@@ -73,6 +77,8 @@ impl StudioError {
             Self::StreamStartFailed(_) => "STREAM_START_FAILED",
             Self::StreamStopFailed(_) => "STREAM_STOP_FAILED",
             Self::WindowUnsupported => "WINDOW_UNSUPPORTED",
+            Self::Video(code) => code,
+            Self::VideoProtocol(_) => "VIDEO_PROTOCOL_ERROR",
             Self::Io(_) => "IO_FAILED",
             Self::Protocol(_) => "OBS_PROTOCOL_ERROR",
         }
@@ -92,7 +98,7 @@ impl StudioError {
             Self::SourceNotFound(_) => {
                 "管理対象の画像ソースが見つかりません。OBS を表示して確認してください。"
             }
-            Self::SourceKindMismatch(_) => "管理対象が画像ソースではありません。",
+            Self::SourceKindMismatch(_) => video_safe_message("SOURCE_KIND_MISMATCH"),
             Self::ImageFormatUnsupported => "PNG または JPEG を選択してください。",
             Self::ImageTooLarge => "画像の容量または寸法が上限を超えています。",
             Self::ImageCorrupt => "画像を読み込めません。別のファイルを選択してください。",
@@ -108,6 +114,10 @@ impl StudioError {
             }
             Self::StreamStopFailed(_) => "配信を停止できませんでした。OBS を表示してください。",
             Self::WindowUnsupported => "この環境では OBS の表示操作を利用できません。",
+            Self::Video(code) => video_safe_message(code),
+            Self::VideoProtocol(_) => {
+                "動画の状態を確認できません。OBS を表示して状態を確認してください。"
+            }
             Self::Io(_) => "ファイル操作に失敗しました。",
             Self::Protocol(_) => "OBS の応答を確認できませんでした。",
         }
@@ -123,6 +133,7 @@ impl StudioError {
                 | Self::Busy
                 | Self::StreamStartFailed(_)
                 | Self::StreamStopFailed(_)
+                | Self::VideoProtocol(_)
                 | Self::Io(_)
                 | Self::Protocol(_)
         )
@@ -137,6 +148,76 @@ impl StudioError {
             slot_id: None,
             operation_id: None,
         }
+    }
+}
+
+fn video_safe_message(code: &str) -> &'static str {
+    match code {
+        "VIDEO_UNSUPPORTED" | "VIDEO_OBS_VERSION_UNSUPPORTED" | "VIDEO_REQUESTS_MISSING" => {
+            "この OBS では動画配信を利用できません。OBS を更新して確認してください。"
+        }
+        "VIDEO_CONSENT_REQUIRED" => {
+            "カメラ・画面・音声の取得条件へ同意してから動画機能を有効にしてください。"
+        }
+        "BASE_SCENE_REQUIRED" => "配信の土台にするシーンを選択してください。",
+        "CAPTURE_TARGET_MISSING" | "SOURCE_MISSING" => {
+            "選択した映像または音声が見つかりません。OBS を表示して確認してください。"
+        }
+        "SOURCE_KIND_MISMATCH" => {
+            "選択した管理対象の種類が設定と一致しません。OBS を表示して確認してください。"
+        }
+        "CAPTURE_PERMISSION_REQUIRED" => {
+            "映像または音声の取得権限が必要です。OBS を表示して権限を確認してください。"
+        }
+        "AMBIGUOUS_IMAGE_SOURCE" | "AMBIGUOUS_BASE_SCENE_ITEM" => {
+            "管理対象を一意に特定できません。OBS を表示して構成を確認してください。"
+        }
+        "VIDEO_TARGET_UNCONFIRMED" => {
+            "OBS で映像の対象を選択してから、もう一度確認してください。"
+        }
+        "VIDEO_TARGET_CATALOG_EXPIRED" => {
+            "選択肢の有効時間が切れました。もう一度一覧を取得してください。"
+        }
+        "VIDEO_PREVIEW_FAILED" => {
+            "プレビューを取得できませんでした。OBS を表示して状態を確認してください。"
+        }
+        "VIDEO_PREVIEW_BLACK" => {
+            "映像プレビューが黒画面です。OBS を表示して対象映像と表示状態を確認してください。"
+        }
+        "PREVIEW_REQUIRED" | "VIDEO_NOT_PREPARED" => {
+            "配信前に映像プレビューと準備を完了してください。"
+        }
+        "SCENE_MIGRATION_REQUIRED" => {
+            "既存シーンのコメント・画像を専用シーンへ移す確認が必要です。"
+        }
+        "BASE_SCENE_CYCLE" | "BASE_SCENE_NESTED_CONFLICT" => {
+            "選択したシーンの構成を安全に扱えません。OBS を表示して確認してください。"
+        }
+        "DUPLICATE_AUDIO_DEVICE" => {
+            "同じマイクが重複して配信される可能性があります。OBS を表示してミュートを確認してください。"
+        }
+        "EMBEDDED_AUDIO_UNVERIFIED" => {
+            "映像入力の音声を安全に無効化できません。OBS を表示して確認してください。"
+        }
+        "MICROPHONE_MUTE_UNVERIFIED" => {
+            "マイクのミュート状態を確認できません。OBS を表示して確認してください。"
+        }
+        "IMAGE_COMPOSITION_LOCKED" => {
+            "配信中のため映像構成を変更できません。配信停止後にもう一度操作してください。"
+        }
+        "VIDEO_PREPARE_ROLLBACK_FAILED" | "VIDEO_DISABLE_ROLLBACK_FAILED" => {
+            "映像構成の復旧状態を確認できません。OBS を表示して確認してください。"
+        }
+        "SCENE_CHANGED_BY_USER" => {
+            "OBS 側でシーンが変更されました。NicoFlow は自動で戻しません。"
+        }
+        "RESTORE_SCENE_FAILED" => {
+            "配信は停止しましたが、元のシーンへ戻せませんでした。OBS を表示してください。"
+        }
+        "VIDEO_CAPABILITY_INCOMPLETE" => {
+            "必要な映像機能を OBS で確認できません。OBS を表示して更新してください。"
+        }
+        _ => "動画の準備を完了できません。OBS を表示して状態を確認してください。",
     }
 }
 
@@ -155,5 +236,6 @@ mod tests {
         let envelope = StudioError::SourceKindMismatch("private-source".into()).envelope();
         assert!(!envelope.message.contains("private-source"));
         assert!(!envelope.safe_message.contains("private-source"));
+        assert!(envelope.safe_message.contains("種類が設定と一致しません"));
     }
 }

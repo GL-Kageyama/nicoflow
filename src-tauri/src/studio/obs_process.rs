@@ -18,7 +18,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 
 struct OwnedObsProcess {
     pid: u32,
-    child: Child,
+    child: Option<Child>,
 }
 
 pub struct ObsProcessManager {
@@ -56,12 +56,10 @@ impl ObsProcessManager {
     pub fn owned_pid(&self) -> Option<u32> {
         let mut owned = self.owned.lock();
         if let Some(process) = owned.as_mut() {
-            match process.child.try_wait() {
-                Ok(None) => return Some(process.pid),
-                Ok(Some(_)) | Err(_) => {
-                    *owned = None;
-                }
+            if owned_process_is_running(process) {
+                return Some(process.pid);
             }
+            *owned = None;
         }
         None
     }
@@ -83,7 +81,10 @@ impl ObsProcessManager {
     #[cfg(all(test, unix))]
     pub(crate) fn adopt_child_for_test(&self, child: Child) -> u32 {
         let pid = child.id();
-        *self.owned.lock() = Some(OwnedObsProcess { pid, child });
+        *self.owned.lock() = Some(OwnedObsProcess {
+            pid,
+            child: Some(child),
+        });
         pid
     }
 
@@ -99,20 +100,61 @@ impl ObsProcessManager {
         let Some(executable) = self.installations().into_iter().next() else {
             return Err(StudioError::ObsNotFound);
         };
-        let working_directory = executable
-            .parent()
-            .ok_or_else(|| StudioError::InvalidInput("invalid OBS executable".into()))?;
-        let mut command = Command::new(&executable);
-        command
-            .current_dir(working_directory)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .args(launch_arguments(collection, scene, background));
-        let child = command.spawn().map_err(|_| StudioError::ObsNotRunning)?;
-        let pid = child.id();
-        *self.owned.lock() = Some(OwnedObsProcess { pid, child });
-        Ok(pid)
+        let arguments = launch_arguments(collection, scene, background);
+
+        #[cfg(target_os = "macos")]
+        {
+            let existing = running_obs_processes();
+            let application = macos_application_bundle(&executable)
+                .ok_or_else(|| StudioError::InvalidInput("invalid OBS application".into()))?;
+            let status = Command::new("/usr/bin/open")
+                .arg("-n")
+                .arg(application)
+                .arg("--args")
+                .args(arguments)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map_err(|_| StudioError::ObsNotRunning)?;
+            if !status.success() {
+                return Err(StudioError::ObsNotRunning);
+            }
+
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline {
+                if let Some(pid) = running_obs_processes()
+                    .into_iter()
+                    .find(|pid| !existing.contains(pid))
+                {
+                    *self.owned.lock() = Some(OwnedObsProcess { pid, child: None });
+                    return Ok(pid);
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(StudioError::ObsNotRunning)
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let working_directory = executable
+                .parent()
+                .ok_or_else(|| StudioError::InvalidInput("invalid OBS executable".into()))?;
+            let mut command = Command::new(&executable);
+            command
+                .current_dir(working_directory)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .args(arguments);
+            let child = command.spawn().map_err(|_| StudioError::ObsNotRunning)?;
+            let pid = child.id();
+            *self.owned.lock() = Some(OwnedObsProcess {
+                pid,
+                child: Some(child),
+            });
+            Ok(pid)
+        }
     }
 
     pub fn wait_until_running(&self, pid: u32, timeout: Duration) -> bool {
@@ -138,10 +180,8 @@ impl ObsProcessManager {
             return Ok(());
         };
 
-        match process.child.try_wait() {
-            Ok(Some(_)) => return Ok(()),
-            Ok(None) => {}
-            Err(error) => return Err(error.into()),
+        if !owned_process_is_running(&mut process) {
+            return Ok(());
         }
 
         let graceful_timeout = if cfg!(test) {
@@ -150,17 +190,21 @@ impl ObsProcessManager {
             Duration::from_secs(10)
         };
         if request_graceful_exit(process.pid)
-            && wait_for_child_exit(&mut process.child, Instant::now() + graceful_timeout)?
+            && wait_for_owned_exit(&mut process, Instant::now() + graceful_timeout)?
         {
             return Ok(());
         }
 
         tracing::info!("owned OBS did not exit after a graceful request");
-        if let Err(error) = process.child.kill() {
-            if process.child.try_wait().ok().flatten().is_none() {
-                return Err(error.into());
+        if let Some(child) = process.child.as_mut() {
+            if let Err(error) = child.kill() {
+                if owned_process_is_running(&mut process) {
+                    return Err(error.into());
+                }
+                return Ok(());
             }
-            return Ok(());
+        } else if !force_kill_process(process.pid) && process_is_running(process.pid) {
+            return Err(StudioError::ObsNotRunning);
         }
 
         let force_timeout = if cfg!(test) {
@@ -168,7 +212,7 @@ impl ObsProcessManager {
         } else {
             Duration::from_secs(3)
         };
-        if wait_for_child_exit(&mut process.child, Instant::now() + force_timeout)? {
+        if wait_for_owned_exit(&mut process, Instant::now() + force_timeout)? {
             return Ok(());
         }
 
@@ -281,17 +325,49 @@ const HIDE_MAINTENANCE_DURATION: Duration = Duration::from_millis(400);
 #[cfg(test)]
 const HIDE_MAINTENANCE_INTERVAL: Duration = Duration::from_millis(30);
 
-fn wait_for_child_exit(child: &mut Child, deadline: Instant) -> Result<bool, StudioError> {
+fn owned_process_is_running(process: &mut OwnedObsProcess) -> bool {
+    match process.child.as_mut() {
+        Some(child) => matches!(child.try_wait(), Ok(None)),
+        None => process_is_running(process.pid),
+    }
+}
+
+fn wait_for_owned_exit(
+    process: &mut OwnedObsProcess,
+    deadline: Instant,
+) -> Result<bool, StudioError> {
     loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return Ok(true),
-            Ok(None) if Instant::now() < deadline => {
+        match process.child.as_mut() {
+            Some(child) => match child.try_wait() {
+                Ok(Some(_)) => return Ok(true),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(None) => return Ok(false),
+                Err(error) => return Err(error.into()),
+            },
+            None if process_is_running(process.pid) && Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            Ok(None) => return Ok(false),
-            Err(error) => return Err(error.into()),
+            None => return Ok(!process_is_running(process.pid)),
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn force_kill_process(pid: u32) -> bool {
+    Command::new("/bin/kill")
+        .args(["-KILL", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn force_kill_process(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(target_os = "macos")]
@@ -361,6 +437,14 @@ pub fn installation_candidates() -> Vec<PathBuf> {
         PathBuf::from("/Applications/OBS.app/Contents/MacOS/OBS"),
         PathBuf::from("OBS.app/Contents/MacOS/OBS"),
     ]
+}
+
+#[cfg(target_os = "macos")]
+fn macos_application_bundle(executable: &Path) -> Option<&Path> {
+    executable.ancestors().find(|path| {
+        path.extension()
+            .is_some_and(|extension| extension == std::ffi::OsStr::new("app"))
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -470,11 +554,18 @@ fn process_entry_name(entry: &PROCESSENTRY32W) -> String {
 
 #[cfg(target_os = "macos")]
 fn process_is_running(pid: u32) -> bool {
-    Command::new("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "pid="])
+    let output = Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "stat="])
         .output()
-        .ok()
-        .is_some_and(|output| output.status.success() && !output.stdout.is_empty())
+        .ok();
+    output.is_some_and(|output| {
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .bytes()
+                .next()
+                .is_some_and(|state| state != b'Z')
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -593,8 +684,10 @@ mod tests {
         drop(stdin);
         let mut owned = manager.owned.lock();
         if let Some(process) = owned.as_mut() {
-            let _ = process.child.kill();
-            let _ = process.child.wait();
+            if let Some(child) = process.child.as_mut() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
         }
     }
 
@@ -610,7 +703,10 @@ mod tests {
             .expect("spawn test child");
         let stdin = child.stdin.take().expect("test child stdin");
         let pid = child.id();
-        *manager.owned.lock() = Some(OwnedObsProcess { pid, child });
+        *manager.owned.lock() = Some(OwnedObsProcess {
+            pid,
+            child: Some(child),
+        });
 
         assert_eq!(manager.owned_pid(), Some(pid));
         drop(stdin);
@@ -633,7 +729,10 @@ mod tests {
             .expect("spawn test child");
         let stdin = child.stdin.take().expect("test child stdin");
         let pid = child.id();
-        *manager.owned.lock() = Some(OwnedObsProcess { pid, child });
+        *manager.owned.lock() = Some(OwnedObsProcess {
+            pid,
+            child: Some(child),
+        });
 
         drop(manager);
         assert!(process_is_running(pid));
@@ -689,6 +788,15 @@ mod tests {
         assert!(!executable_is_obs(Path::new("/tmp/obs-helper")));
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_application_bundle_is_derived_from_the_executable() {
+        assert_eq!(
+            macos_application_bundle(Path::new("/Applications/OBS.app/Contents/MacOS/OBS")),
+            Some(Path::new("/Applications/OBS.app"))
+        );
+    }
+
     #[test]
     fn background_launch_uses_the_platform_window_policy() {
         #[cfg(target_os = "macos")]
@@ -721,5 +829,43 @@ mod tests {
         let script = macos_terminate_script(4242);
         assert!(script.contains("runningApplicationWithProcessIdentifier(4242)"));
         assert!(script.contains("app.terminate;"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owned_pid_tracks_a_launch_services_process_without_a_child_handle() {
+        let fake = Arc::new(FakeWindowControl::default());
+        let manager = ObsProcessManager::new(fake);
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "read value"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("spawn test child");
+        let pid = child.id();
+        *manager.owned.lock() = Some(OwnedObsProcess { pid, child: None });
+
+        assert_eq!(manager.owned_pid(), Some(pid));
+        let stdin = child.stdin.take().expect("test child stdin");
+        drop(stdin);
+        child.wait().expect("reap test child");
+        assert_eq!(manager.owned_pid(), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn shutdown_owned_handles_a_launch_services_process_without_a_child_handle() {
+        let fake = Arc::new(FakeWindowControl::default());
+        let manager = ObsProcessManager::new(fake);
+        let mut child = Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .expect("spawn test child");
+        let pid = child.id();
+        *manager.owned.lock() = Some(OwnedObsProcess { pid, child: None });
+
+        manager.shutdown_owned().expect("shutdown owned process");
+        child.wait().expect("reap test child");
+        assert!(!process_is_running(pid));
+        assert_eq!(manager.owned_pid(), None);
     }
 }

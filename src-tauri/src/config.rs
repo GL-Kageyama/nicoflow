@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use thiserror::Error;
 
-pub const CURRENT_VERSION: u32 = 2;
+pub const CURRENT_VERSION: u32 = 3;
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -329,6 +329,7 @@ pub struct StudioConfig {
     pub scene_name: Option<String>,
     pub retain_image_versions: u8,
     pub image_slots: Vec<ImageSlotConfig>,
+    pub video: VideoConfig,
 }
 
 impl Default for StudioConfig {
@@ -341,8 +342,104 @@ impl Default for StudioConfig {
             scene_name: None,
             retain_image_versions: 5,
             image_slots: Vec::new(),
+            video: VideoConfig::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct VideoConfig {
+    pub enabled: bool,
+    pub disable_requested: bool,
+    pub consent_version: Option<String>,
+    pub consented_at: Option<String>,
+    pub purpose: Option<VideoPurpose>,
+    pub base_scene: Option<ObsSceneRef>,
+    pub wrapper_scene: Option<ObsSceneRef>,
+    pub primary: Option<ObsManagedSourceRef>,
+    pub camera_overlay: Option<ObsManagedSourceRef>,
+    pub microphone: Option<ObsManagedSourceRef>,
+    pub camera_overlay_preset: CameraOverlayPreset,
+}
+
+impl Default for VideoConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            disable_requested: false,
+            consent_version: None,
+            consented_at: None,
+            purpose: None,
+            base_scene: None,
+            wrapper_scene: None,
+            primary: None,
+            camera_overlay: None,
+            microphone: None,
+            camera_overlay_preset: CameraOverlayPreset::BottomRight,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ObsSceneRef {
+    pub uuid: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ObsManagedSourceRef {
+    pub uuid: String,
+    pub name: String,
+    pub kind: VideoSourceKind,
+    pub role: VideoSourceRole,
+    pub ownership: SourceOwnership,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoPurpose {
+    Camera,
+    Display,
+    Window,
+    Game,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoSourceKind {
+    Camera,
+    Display,
+    Window,
+    Game,
+    Microphone,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoSourceRole {
+    Primary,
+    CameraOverlay,
+    Microphone,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceOwnership {
+    Managed,
+    Bound,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum CameraOverlayPreset {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    #[default]
+    BottomRight,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -351,6 +448,7 @@ pub struct ImageSlotConfig {
     pub id: String,
     pub label: String,
     pub source_name: String,
+    pub source_uuid: Option<String>,
     pub scene_name: String,
     pub mode: ImageSlotMode,
     pub fit: ImageFit,
@@ -365,6 +463,7 @@ impl Default for ImageSlotConfig {
             id: String::new(),
             label: String::new(),
             source_name: String::new(),
+            source_uuid: None,
             scene_name: String::new(),
             mode: ImageSlotMode::Managed,
             fit: ImageFit::Contain,
@@ -430,6 +529,9 @@ impl Default for AppConfig {
 }
 
 pub fn path() -> PathBuf {
+    if let Some(path) = std::env::var_os("NICOFLOW_CONFIG_PATH") {
+        return PathBuf::from(path);
+    }
     ProjectDirs::from("", "", "NicoFlow")
         .map(|dirs| dirs.config_dir().join("config.json"))
         .unwrap_or_else(|| PathBuf::from("config.json"))
@@ -705,6 +807,7 @@ pub fn validate(config: &Config) -> Result<(), Vec<FieldError>> {
     }
     let mut slot_ids = HashSet::new();
     let mut source_names = HashSet::new();
+    let mut image_source_uuids = HashSet::new();
     for (index, slot) in config.studio.image_slots.iter().enumerate() {
         let prefix = format!("studio.imageSlots[{index}]");
         if slot.id.is_empty()
@@ -741,13 +844,185 @@ pub fn validate(config: &Config) -> Result<(), Vec<FieldError>> {
                 "空にできません",
             ));
         }
+        if let Some(source_uuid) = slot.source_uuid.as_deref() {
+            validate_uuid(&mut errors, &format!("{prefix}.sourceUuid"), source_uuid);
+            if !image_source_uuids.insert(source_uuid) {
+                errors.push(FieldError::new(
+                    format!("{prefix}.sourceUuid"),
+                    "画像ソース UUID が重複しています",
+                ));
+            }
+        }
     }
+
+    validate_video_config(&mut errors, &config.studio.video);
 
     if errors.is_empty() {
         Ok(())
     } else {
         Err(errors)
     }
+}
+
+fn validate_video_config(errors: &mut Vec<FieldError>, video: &VideoConfig) {
+    if video.disable_requested && !video.enabled {
+        errors.push(FieldError::new(
+            "studio.video.disableRequested",
+            "enabled=false では構成復帰待ちにできません",
+        ));
+    }
+    for (path, value) in [
+        (
+            "studio.video.consentVersion",
+            video.consent_version.as_deref(),
+        ),
+        ("studio.video.consentedAt", video.consented_at.as_deref()),
+    ] {
+        if let Some(value) = value {
+            if value.is_empty() || value.chars().count() > 64 || value.chars().any(char::is_control)
+            {
+                errors.push(FieldError::new(
+                    path,
+                    "制御文字を含まない 1〜64 文字にしてください",
+                ));
+            }
+        }
+    }
+
+    let mut scene_uuids = HashSet::new();
+    if let Some(scene) = &video.base_scene {
+        validate_scene_ref(errors, "studio.video.baseScene", scene);
+        if !scene_uuids.insert(scene.uuid.as_str()) {
+            errors.push(FieldError::new(
+                "studio.video.baseScene.uuid",
+                "scene UUID が重複しています",
+            ));
+        }
+    }
+    if let Some(scene) = &video.wrapper_scene {
+        validate_scene_ref(errors, "studio.video.wrapperScene", scene);
+        if !scene_uuids.insert(scene.uuid.as_str()) {
+            errors.push(FieldError::new(
+                "studio.video.wrapperScene.uuid",
+                "base scene と wrapper scene に同じ UUID は指定できません",
+            ));
+        }
+    }
+
+    let mut source_uuids = HashSet::new();
+    for (path, source) in [
+        ("studio.video.primary", video.primary.as_ref()),
+        ("studio.video.cameraOverlay", video.camera_overlay.as_ref()),
+        ("studio.video.microphone", video.microphone.as_ref()),
+    ] {
+        let Some(source) = source else {
+            continue;
+        };
+        validate_managed_source(errors, path, source);
+        if !source_uuids.insert(source.uuid.as_str()) {
+            errors.push(FieldError::new(
+                format!("{path}.uuid"),
+                "Managed source UUID が重複しています",
+            ));
+        }
+    }
+
+    if let Some(primary) = &video.primary {
+        if primary.role != VideoSourceRole::Primary {
+            errors.push(FieldError::new(
+                "studio.video.primary.role",
+                "primary source の role は primary にしてください",
+            ));
+        }
+        match video.purpose {
+            Some(purpose) if source_kind_matches_purpose(primary.kind, purpose) => {}
+            Some(_) => errors.push(FieldError::new(
+                "studio.video.primary.kind",
+                "purpose と primary source kind が一致しません",
+            )),
+            None => errors.push(FieldError::new(
+                "studio.video.purpose",
+                "primary source を選ぶには purpose が必要です",
+            )),
+        }
+    }
+
+    if let Some(overlay) = &video.camera_overlay {
+        if overlay.role != VideoSourceRole::CameraOverlay {
+            errors.push(FieldError::new(
+                "studio.video.cameraOverlay.role",
+                "camera overlay の role は camera_overlay にしてください",
+            ));
+        }
+        if overlay.kind != VideoSourceKind::Camera {
+            errors.push(FieldError::new(
+                "studio.video.cameraOverlay.kind",
+                "camera overlay は camera kind だけを指定できます",
+            ));
+        }
+        if video.purpose.is_none() {
+            errors.push(FieldError::new(
+                "studio.video.purpose",
+                "camera overlay を選ぶには purpose が必要です",
+            ));
+        } else if video.purpose == Some(VideoPurpose::Camera) {
+            errors.push(FieldError::new(
+                "studio.video.cameraOverlay",
+                "camera purpose では camera overlay を追加できません",
+            ));
+        }
+    }
+
+    if let Some(microphone) = &video.microphone {
+        if microphone.role != VideoSourceRole::Microphone {
+            errors.push(FieldError::new(
+                "studio.video.microphone.role",
+                "microphone source の role は microphone にしてください",
+            ));
+        }
+        if microphone.kind != VideoSourceKind::Microphone {
+            errors.push(FieldError::new(
+                "studio.video.microphone.kind",
+                "microphone は microphone kind だけを指定できます",
+            ));
+        }
+    }
+}
+
+fn validate_scene_ref(errors: &mut Vec<FieldError>, path: &str, scene: &ObsSceneRef) {
+    validate_uuid(errors, &format!("{path}.uuid"), &scene.uuid);
+    validate_display_name(errors, &format!("{path}.name"), &scene.name);
+}
+
+fn validate_managed_source(errors: &mut Vec<FieldError>, path: &str, source: &ObsManagedSourceRef) {
+    validate_uuid(errors, &format!("{path}.uuid"), &source.uuid);
+    validate_display_name(errors, &format!("{path}.name"), &source.name);
+}
+
+fn validate_uuid(errors: &mut Vec<FieldError>, path: &str, value: &str) {
+    if value.is_empty() || value.chars().count() > 128 || uuid::Uuid::parse_str(value).is_err() {
+        errors.push(FieldError::new(path, "UUID 形式で指定してください"));
+    }
+}
+
+fn validate_display_name(errors: &mut Vec<FieldError>, path: &str, value: &str) {
+    let length = value.chars().count();
+    if value.trim().is_empty() || length > 200 || value.chars().any(char::is_control) {
+        errors.push(FieldError::new(
+            path,
+            "制御文字を含まない 1〜200 文字にしてください",
+        ));
+    }
+}
+
+fn source_kind_matches_purpose(kind: VideoSourceKind, purpose: VideoPurpose) -> bool {
+    matches!(
+        (kind, purpose),
+        (VideoSourceKind::Camera, VideoPurpose::Camera)
+            | (VideoSourceKind::Display, VideoPurpose::Display)
+            | (VideoSourceKind::Window, VideoPurpose::Window)
+            | (VideoSourceKind::Game, VideoPurpose::Game)
+    )
 }
 
 pub fn merge_patch(base: &Config, patch: &Value) -> Result<Config, Vec<FieldError>> {
@@ -766,14 +1041,45 @@ pub fn merge_patch(base: &Config, patch: &Value) -> Result<Config, Vec<FieldErro
 
 pub fn migrate(raw: Value) -> Value {
     let mut value = raw;
-    if let Some(object) = value.as_object_mut() {
-        let version = object.get("version").and_then(Value::as_u64).unwrap_or(0);
-        if version < CURRENT_VERSION as u64 {
-            object.insert("version".into(), json!(CURRENT_VERSION));
+    let mut version = value.get("version").and_then(Value::as_u64).unwrap_or(0);
+    while version < u64::from(CURRENT_VERSION) {
+        match version {
+            0 | 1 => migrate_v1_to_v2(&mut value),
+            2 => migrate_v2_to_v3(&mut value),
+            _ => break,
+        }
+        version += 1;
+        if let Some(object) = value.as_object_mut() {
+            object.insert("version".into(), json!(version));
         }
     }
     remove_legacy_token(&mut value);
     value
+}
+
+fn migrate_v1_to_v2(value: &mut Value) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    object
+        .entry("studio")
+        .or_insert_with(|| serde_json::to_value(StudioConfig::default()).expect("studio default"));
+}
+
+fn migrate_v2_to_v3(value: &mut Value) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    let studio = object
+        .entry("studio")
+        .or_insert_with(|| json!({}))
+        .as_object_mut();
+    let Some(studio) = studio else {
+        return;
+    };
+    studio
+        .entry("video")
+        .or_insert_with(|| serde_json::to_value(VideoConfig::default()).expect("video default"));
 }
 
 fn remove_legacy_token(value: &mut Value) -> bool {
@@ -904,6 +1210,11 @@ mod tests {
         assert_eq!(config.overlay.overflow_policy, OverflowPolicy::DropOldest);
         assert_eq!(config.server.port, 8787);
         assert!(!config.app.launch_at_login);
+        assert!(!config.studio.video.enabled);
+        assert_eq!(
+            config.studio.video.camera_overlay_preset,
+            CameraOverlayPreset::BottomRight
+        );
     }
 
     #[test]
@@ -986,14 +1297,16 @@ mod tests {
         .expect("write");
         let (config, warnings) = load_from(&path);
         assert!(warnings.is_empty());
-        assert_eq!(config.version, 2);
+        assert_eq!(config.version, 3);
         assert_eq!(config.overlay.duration_ms, 9000);
         assert_eq!(config.obs.source_name, "Existing");
         assert!(!config.studio.enabled);
+        assert!(!config.studio.video.enabled);
         let persisted: Value =
             serde_json::from_slice(&fs::read(&path).expect("read migrated")).expect("json");
-        assert_eq!(persisted["version"], 2);
+        assert_eq!(persisted["version"], 3);
         assert_eq!(persisted["studio"]["enabled"], false);
+        assert_eq!(persisted["studio"]["video"]["enabled"], false);
         assert!(persisted["server"].get("token").is_none());
         assert!(path.with_extension("v1.bak").exists());
         let backup: Value =
@@ -1009,14 +1322,24 @@ mod tests {
         let path = temp_path("legacy-token");
         fs::write(
             &path,
-            br#"{"version":2,"overlay":{"durationMs":7000},"server":{"port":8787,"token":"legacy-value"}}"#,
+            br#"{"version":2,"overlay":{"durationMs":7000},"studio":{"enabled":true,"imageSlots":[{"id":"main","sourceName":"NicoFlow Image","sceneName":"Scene","sourceUuid":null}]},"server":{"port":8787,"token":"legacy-value"}}"#,
         )
         .expect("write");
         let (config, warnings) = load_from(&path);
         assert!(warnings.is_empty());
+        assert_eq!(config.version, 3);
         assert_eq!(config.overlay.duration_ms, 7000);
+        assert!(config.studio.enabled);
+        assert_eq!(config.studio.image_slots[0].source_uuid, None);
+        assert!(!config.studio.video.enabled);
         let persisted: Value =
             serde_json::from_slice(&fs::read(&path).expect("read sanitized")).expect("json");
+        assert_eq!(persisted["version"], 3);
+        assert_eq!(persisted["studio"]["video"]["enabled"], false);
+        assert_eq!(
+            persisted["studio"]["imageSlots"][0]["sourceUuid"],
+            Value::Null
+        );
         assert!(persisted["server"].get("token").is_none());
         let backup_path = path.with_extension("v2.bak");
         let backup: Value =
@@ -1029,7 +1352,7 @@ mod tests {
     #[test]
     fn future_version_is_rejected_without_overwriting() {
         let path = temp_path("future");
-        let original = br#"{"version":99,"overlay":{"durationMs":9000}}"#;
+        let original = br#"{"version":4,"overlay":{"durationMs":9000}}"#;
         fs::write(&path, original).expect("write");
         let (config, warnings, read_only) = load_from_checked(&path);
         assert_eq!(config.version, CURRENT_VERSION);
@@ -1114,5 +1437,95 @@ mod tests {
         assert!(errors
             .iter()
             .any(|error| error.path == "studio.retainImageVersions"));
+    }
+
+    #[test]
+    fn video_selection_validation_rejects_unsafe_combinations() {
+        let mut config = Config::default();
+        config.studio.video.enabled = false;
+        config.studio.video.disable_requested = true;
+        config.studio.video.purpose = Some(VideoPurpose::Display);
+        config.studio.video.base_scene = Some(ObsSceneRef {
+            uuid: "00000000-0000-4000-8000-000000000001".into(),
+            name: "Base".into(),
+        });
+        config.studio.video.wrapper_scene = Some(ObsSceneRef {
+            uuid: "00000000-0000-4000-8000-000000000001".into(),
+            name: "Wrapper".into(),
+        });
+        config.studio.video.primary = Some(ObsManagedSourceRef {
+            uuid: "00000000-0000-4000-8000-000000000002".into(),
+            name: "Primary".into(),
+            kind: VideoSourceKind::Camera,
+            role: VideoSourceRole::CameraOverlay,
+            ownership: SourceOwnership::Managed,
+        });
+        config.studio.video.microphone = Some(ObsManagedSourceRef {
+            uuid: "00000000-0000-4000-8000-000000000002".into(),
+            name: "Mic".into(),
+            kind: VideoSourceKind::Display,
+            role: VideoSourceRole::Primary,
+            ownership: SourceOwnership::Managed,
+        });
+
+        let errors = validate(&config).expect_err("invalid video config");
+        for path in [
+            "studio.video.disableRequested",
+            "studio.video.wrapperScene.uuid",
+            "studio.video.primary.role",
+            "studio.video.primary.kind",
+            "studio.video.microphone.uuid",
+            "studio.video.microphone.role",
+            "studio.video.microphone.kind",
+        ] {
+            assert!(
+                errors.iter().any(|error| error.path == path),
+                "missing validation error for {path}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn video_uuid_and_image_source_duplicates_are_rejected() {
+        let mut config = Config::default();
+        let shared_uuid = "00000000-0000-4000-8000-000000000010".to_string();
+        config.studio.image_slots = vec![
+            ImageSlotConfig {
+                id: "main".into(),
+                source_name: "Main".into(),
+                source_uuid: Some(shared_uuid.clone()),
+                scene_name: "Scene".into(),
+                ..ImageSlotConfig::default()
+            },
+            ImageSlotConfig {
+                id: "secondary".into(),
+                source_name: "Secondary".into(),
+                source_uuid: Some(shared_uuid),
+                scene_name: "Scene".into(),
+                ..ImageSlotConfig::default()
+            },
+        ];
+        config.studio.video.microphone = Some(ObsManagedSourceRef {
+            uuid: "not-a-uuid".into(),
+            name: "Mic".into(),
+            kind: VideoSourceKind::Microphone,
+            role: VideoSourceRole::Microphone,
+            ownership: SourceOwnership::Managed,
+        });
+
+        let errors = validate(&config).expect_err("invalid UUIDs");
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "studio.imageSlots[1].sourceUuid"));
+        assert!(errors
+            .iter()
+            .any(|error| error.path == "studio.video.microphone.uuid"));
+    }
+
+    #[test]
+    fn disabled_video_allows_incomplete_selection() {
+        let mut config = Config::default();
+        config.studio.video.purpose = Some(VideoPurpose::Window);
+        validate(&config).expect("disabled video may preserve partial selection");
     }
 }

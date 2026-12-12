@@ -90,6 +90,132 @@
 
             <div id="studio-warning" class="notice" hidden></div>
 
+            <section id="studio-video" class="studio-video" aria-labelledby="studio-video-heading">
+              <div class="studio-video-heading">
+                <div>
+                  <h3 id="studio-video-heading">配信映像</h3>
+                  <p id="studio-video-summary">カメラ・画面・音声の準備状態を確認しています。</p>
+                </div>
+                <label class="toggle-field">
+                  <span>動画配信</span>
+                  <input id="studio-video-enabled" type="checkbox" role="switch">
+                </label>
+              </div>
+
+              <div id="studio-video-consent" class="notice studio-video-consent" hidden>
+                <strong>映像・音声の取得条件</strong>
+                <p>選択したカメラ、画面、ウィンドウ、マイクの内容が OBS と配信先へ送信されます。取得は操作したときだけ開始します。</p>
+                <label class="check-field">
+                  <input id="studio-video-consent-checkbox" type="checkbox">
+                  <span>内容を確認し、映像・音声の取得に同意します</span>
+                </label>
+                <button id="studio-video-consent-button" class="button primary" type="button">同意して動画を有効化</button>
+              </div>
+
+              <div id="studio-video-setup" class="studio-video-setup" hidden>
+                <div class="studio-video-status">
+                  <div>
+                    <span>映像</span>
+                    <strong id="studio-video-phase">未設定</strong>
+                  </div>
+                  <p id="studio-video-detail">配信方法と映像を選択してください。</p>
+                </div>
+
+                <div class="studio-video-grid">
+                  <label class="field" for="studio-video-purpose">
+                    <span>配信方法</span>
+                    <select id="studio-video-purpose">
+                      <option value="camera">カメラ</option>
+                      <option value="display">画面</option>
+                      <option value="window">ウィンドウ</option>
+                    </select>
+                  </label>
+                  <label class="field" for="studio-video-base-scene">
+                    <span>土台にするシーン</span>
+                    <select id="studio-video-base-scene">
+                      <option value="">シーンを選択</option>
+                    </select>
+                  </label>
+                  <button id="studio-video-refresh-scenes" class="button quiet studio-video-inline-button" type="button">シーン更新</button>
+                  <button id="studio-video-apply-purpose" class="button quiet studio-video-inline-button" type="button">構成を反映</button>
+                </div>
+
+                <div class="studio-video-roles">
+                  <div class="studio-video-role">
+                    <label class="field" for="studio-video-primary">
+                      <span>メイン映像</span>
+                      <select id="studio-video-primary">
+                        <option value="">映像候補を取得してください</option>
+                      </select>
+                    </label>
+                    <div class="studio-video-role-actions">
+                      <button id="studio-video-refresh-primary" class="button quiet" type="button">候補更新</button>
+                      <button id="studio-video-use-primary" class="button quiet" type="button">この映像を使う</button>
+                      <button id="studio-video-confirm-obs-target" class="button quiet" type="button">OBS 設定を確認</button>
+                    </div>
+                  </div>
+
+                  <div id="studio-video-overlay-role" class="studio-video-role">
+                    <label class="field" for="studio-video-overlay">
+                      <span>カメラオーバーレイ</span>
+                      <select id="studio-video-overlay">
+                        <option value="">使用しない</option>
+                      </select>
+                    </label>
+                    <div class="studio-video-role-actions">
+                      <button id="studio-video-refresh-overlay" class="button quiet" type="button">候補更新</button>
+                      <button id="studio-video-use-overlay" class="button quiet" type="button">追加</button>
+                      <button id="studio-video-clear-overlay" class="button quiet" type="button">解除</button>
+                      <label class="field studio-video-preset" for="studio-video-preset">
+                        <span>位置</span>
+                        <select id="studio-video-preset">
+                          <option value="top_left">左上</option>
+                          <option value="top_right">右上</option>
+                          <option value="bottom_left">左下</option>
+                          <option value="bottom_right">右下</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div class="studio-video-role">
+                    <label class="field" for="studio-video-microphone">
+                      <span>マイク</span>
+                      <select id="studio-video-microphone">
+                        <option value="">使用しない</option>
+                      </select>
+                    </label>
+                    <div class="studio-video-role-actions">
+                      <button id="studio-video-refresh-microphone" class="button quiet" type="button">候補更新</button>
+                      <button id="studio-video-use-microphone" class="button quiet" type="button">追加</button>
+                      <button id="studio-video-clear-microphone" class="button quiet" type="button">解除</button>
+                      <label class="check-field studio-video-mute">
+                        <input id="studio-video-muted" type="checkbox">
+                        <span>ミュート</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="studio-video-actions">
+                  <label class="check-field studio-video-migration">
+                    <input id="studio-video-migration" type="checkbox">
+                    <span>初回準備で必要な画像・コメントの専用シーン移設を許可する</span>
+                  </label>
+                  <button id="studio-video-prepare" class="button primary" type="button">映像を準備</button>
+                  <button id="studio-video-preview" class="button quiet" type="button">プレビュー更新</button>
+                </div>
+
+                <div class="studio-video-preview-frame">
+                  <img id="studio-video-preview-image" alt="OBS の配信映像プレビュー" hidden>
+                  <div id="studio-video-preview-placeholder" class="studio-video-preview-placeholder">
+                    <strong>映像プレビュー</strong>
+                    <span>準備後に OBS の合成結果を確認できます</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
             <div class="studio-image-layout">
               <div class="studio-image-main">
                 <div class="studio-image-toolbar">

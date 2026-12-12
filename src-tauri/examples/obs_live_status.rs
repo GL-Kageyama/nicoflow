@@ -12,12 +12,9 @@ use serde_json::{json, Value};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let input_name = std::env::args().nth(1).context("input name is required")?;
-    let expected_file = PathBuf::from(
-        std::env::args()
-            .nth(2)
-            .context("expected file is required")?,
-    );
+    let mut args = std::env::args().skip(1);
+    let input_name = args.next();
+    let expected_file = args.next().map(PathBuf::from);
 
     let client = Client::connect_with_config(obws::client::ConnectConfig {
         host: "127.0.0.1",
@@ -31,29 +28,30 @@ async fn main() -> Result<()> {
     .await
     .context("connect to OBS WebSocket")?;
 
-    let settings = client
-        .inputs()
-        .settings::<Value>(InputId::Name(&input_name))
-        .await?
-        .settings;
     let stream = client.streaming().status().await?;
-    let actual_file = settings.get("file").and_then(Value::as_str);
-    let matches_expected =
-        actual_file.is_some_and(|path| same_file(Path::new(path), &expected_file));
+    let mut result = json!({
+        "streamActive": stream.active,
+        "reconnecting": stream.reconnecting,
+        "duration": format!("{:?}", stream.duration),
+        "congestion": stream.congestion,
+        "skippedFrames": stream.skipped_frames,
+        "totalFrames": stream.total_frames
+    });
+    if let (Some(input_name), Some(expected_file)) = (input_name, expected_file) {
+        let settings = client
+            .inputs()
+            .settings::<Value>(InputId::Name(&input_name))
+            .await?
+            .settings;
+        let actual_file = settings.get("file").and_then(Value::as_str);
+        result["fileMatchesExpected"] =
+            json!(actual_file.is_some_and(|path| same_file(Path::new(path), &expected_file)));
+        result["fileName"] = json!(actual_file
+            .and_then(|path| Path::new(path).file_name())
+            .and_then(|name| name.to_str()));
+    }
 
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&json!({
-            "fileMatchesExpected": matches_expected,
-            "fileName": actual_file.and_then(|path| Path::new(path).file_name()).and_then(|name| name.to_str()),
-            "streamActive": stream.active,
-            "reconnecting": stream.reconnecting,
-            "duration": format!("{:?}", stream.duration),
-            "congestion": stream.congestion,
-            "skippedFrames": stream.skipped_frames,
-            "totalFrames": stream.total_frames
-        }))?
-    );
+    println!("{}", serde_json::to_string_pretty(&result)?);
     Ok(())
 }
 

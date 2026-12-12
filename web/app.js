@@ -1,16 +1,21 @@
 import {
   EMPTY_STUDIO_STATE,
   canApplyImage,
+  canPrepareVideo,
   canRecoverObs,
+  canStartVideoStream,
   createStudioState,
   isSupportedStudioImageFile,
   reduceStudioEvent,
   studioHistoryRenderKey,
   studioImagePresentation,
+  videoPhaseLabel,
+  videoPreviewReady,
+  videoSelectionLocked,
 } from "./studio_state.js";
 
 const DEFAULT_CONFIG = {
-  version: 2,
+  version: 3,
   source: {
     kind: "innertube",
     url: "",
@@ -78,6 +83,19 @@ const DEFAULT_CONFIG = {
     sceneName: null,
     retainImageVersions: 5,
     imageSlots: [],
+    video: {
+      enabled: false,
+      disableRequested: false,
+      consentVersion: null,
+      consentedAt: null,
+      purpose: null,
+      baseScene: null,
+      wrapperScene: null,
+      primary: null,
+      cameraOverlay: null,
+      microphone: null,
+      cameraOverlayPreset: "bottom_right",
+    },
   },
   app: { launchAtLogin: false, autoConnect: true, logComments: false },
 };
@@ -186,6 +204,38 @@ const elements = {
   studioStopButton: document.querySelector("#studio-stop-button"),
   studioShowButton: document.querySelector("#studio-show-button"),
   studioWarning: document.querySelector("#studio-warning"),
+  studioVideoEnabled: document.querySelector("#studio-video-enabled"),
+  studioVideoSummary: document.querySelector("#studio-video-summary"),
+  studioVideoConsent: document.querySelector("#studio-video-consent"),
+  studioVideoConsentCheckbox: document.querySelector("#studio-video-consent-checkbox"),
+  studioVideoConsentButton: document.querySelector("#studio-video-consent-button"),
+  studioVideoSetup: document.querySelector("#studio-video-setup"),
+  studioVideoPhase: document.querySelector("#studio-video-phase"),
+  studioVideoDetail: document.querySelector("#studio-video-detail"),
+  studioVideoPurpose: document.querySelector("#studio-video-purpose"),
+  studioVideoBaseScene: document.querySelector("#studio-video-base-scene"),
+  studioVideoRefreshScenes: document.querySelector("#studio-video-refresh-scenes"),
+  studioVideoApplyPurpose: document.querySelector("#studio-video-apply-purpose"),
+  studioVideoPrimary: document.querySelector("#studio-video-primary"),
+  studioVideoRefreshPrimary: document.querySelector("#studio-video-refresh-primary"),
+  studioVideoUsePrimary: document.querySelector("#studio-video-use-primary"),
+  studioVideoConfirmObsTarget: document.querySelector("#studio-video-confirm-obs-target"),
+  studioVideoOverlayRole: document.querySelector("#studio-video-overlay-role"),
+  studioVideoOverlay: document.querySelector("#studio-video-overlay"),
+  studioVideoRefreshOverlay: document.querySelector("#studio-video-refresh-overlay"),
+  studioVideoUseOverlay: document.querySelector("#studio-video-use-overlay"),
+  studioVideoClearOverlay: document.querySelector("#studio-video-clear-overlay"),
+  studioVideoPreset: document.querySelector("#studio-video-preset"),
+  studioVideoMicrophone: document.querySelector("#studio-video-microphone"),
+  studioVideoRefreshMicrophone: document.querySelector("#studio-video-refresh-microphone"),
+  studioVideoUseMicrophone: document.querySelector("#studio-video-use-microphone"),
+  studioVideoClearMicrophone: document.querySelector("#studio-video-clear-microphone"),
+  studioVideoMuted: document.querySelector("#studio-video-muted"),
+  studioVideoMigration: document.querySelector("#studio-video-migration"),
+  studioVideoPrepareButton: document.querySelector("#studio-video-prepare"),
+  studioVideoPreviewButton: document.querySelector("#studio-video-preview"),
+  studioVideoPreview: document.querySelector("#studio-video-preview-image"),
+  studioVideoPreviewPlaceholder: document.querySelector("#studio-video-preview-placeholder"),
   studioSlotSelect: document.querySelector("#studio-slot-select"),
   studioAddSlotButton: document.querySelector("#studio-add-slot-button"),
   studioDropzone: document.querySelector("#studio-dropzone"),
@@ -219,7 +269,17 @@ let studioImageCache = new Map();
 let lastStudioHistoryRenderKey = "";
 let studioTimer = 0;
 let studioActionBusy = false;
+let studioVideoPurposeDirty = false;
 let studioRecoveryBusy = false;
+let studioVideoCatalogs = {
+  baseScenes: [],
+  primary: [],
+  overlay: [],
+  microphone: [],
+};
+let studioVideoPreviewUrl = "";
+let studioVideoPreviewRevision = null;
+const studioVideoCatalogLoading = new Set();
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -312,6 +372,47 @@ async function invoke(command, args = {}) {
       return fallbackStudioStream("live");
     case "studio_stop_stream":
       return fallbackStudioStream("idle");
+    case "studio_video_accept_terms":
+      return fallbackStudioVideoAccept(args.consentVersion);
+    case "studio_video_enable":
+      return fallbackStudioVideoEnable(args.enabled);
+    case "studio_video_list_base_scenes":
+      return [
+        {
+          selectionId: "fallback-scene-nicoflow",
+          label: "NicoFlow",
+          isCurrentProgramScene: true,
+        },
+        {
+          selectionId: "fallback-scene-alt",
+          label: "予備シーン",
+          isCurrentProgramScene: false,
+        },
+      ];
+    case "studio_video_set_purpose":
+      return fallbackStudioVideoSetPurpose(args);
+    case "studio_video_list_targets":
+      return fallbackStudioVideoTargets(args.role);
+    case "studio_video_select_target":
+      return fallbackStudioVideoSelect(args);
+    case "studio_video_confirm_obs_target":
+      return fallbackStudioVideoSelect({
+        role: "primary",
+        selectionId: "fallback-confirmed-display",
+      });
+    case "studio_video_clear_role":
+      return fallbackStudioVideoClear(args.role);
+    case "studio_video_set_overlay_preset":
+      return fallbackStudioVideoPreset(args.preset);
+    case "studio_video_prepare":
+      return fallbackStudioVideoPrepare();
+    case "studio_video_preview":
+      return {
+        dataUrl: fallbackVideoDataUrl(),
+        capturedAt: new Date().toISOString(),
+      };
+    case "studio_video_set_microphone_muted":
+      return fallbackStudioVideoMute(args.muted);
     case "studio_create_managed_slot":
       return fallbackStudioCreateSlot(args.label, args.fit);
     case "studio_bind_image_source":
@@ -417,6 +518,156 @@ function fallbackStudioPrepare() {
       message: null,
     };
   });
+}
+
+function fallbackStudioVideoAccept(consentVersion) {
+  return bumpStudio((next) => {
+    next.config.video.consentVersion = consentVersion;
+    next.config.video.consentedAt = new Date().toISOString();
+    next.video.phase = "needs_selection";
+    next.video.message = "配信方法と映像を選択してください。";
+  });
+}
+
+function fallbackStudioVideoEnable(enabled) {
+  return bumpStudio((next) => {
+    next.config.video.enabled = Boolean(enabled);
+    next.config.video.disableRequested = false;
+    next.video.phase = enabled ? "needs_selection" : "disabled";
+    next.video.message = enabled ? "配信方法と映像を選択してください。" : null;
+  });
+}
+
+function fallbackStudioVideoSetPurpose(args) {
+  return bumpStudio((next) => {
+    next.config.video.purpose = args.purpose;
+    next.config.video.baseScene = {
+      uuid: args.baseSceneSelectionId,
+      name:
+        studioVideoCatalogs.baseScenes.find(
+          (scene) => scene.selectionId === args.baseSceneSelectionId,
+        )?.label ?? "NicoFlow",
+    };
+    next.video.phase = "needs_selection";
+    next.video.purpose = args.purpose;
+    next.video.selection.baseScene = next.config.video.baseScene;
+    next.video.selectionRevision += 1;
+    next.video.previewedRevision = null;
+    next.video.preview = { kind: "not_requested" };
+  });
+}
+
+function fallbackStudioVideoTargets(role) {
+  if (role === "primary") {
+    return [
+      { selectionId: "fallback-camera", label: "FaceTime HD Camera", available: true },
+    ];
+  }
+  if (role === "camera_overlay") {
+    return [
+      { selectionId: "fallback-overlay-camera", label: "FaceTime HD Camera", available: true },
+    ];
+  }
+  return [
+    { selectionId: "fallback-microphone", label: "MacBook Microphone", available: true },
+  ];
+}
+
+function fallbackVideoRef(role, selectionId) {
+  const kind =
+    role === "microphone"
+      ? "microphone"
+      : role === "camera_overlay"
+        ? "camera"
+        : "camera";
+  return {
+    uuid: selectionId,
+    name: `NicoFlow ${role}`,
+    kind,
+    role,
+    ownership: "managed",
+  };
+}
+
+function fallbackStudioVideoSelect(args) {
+  return bumpStudio((next) => {
+    if (args.role === "primary") {
+      next.config.video.primary = fallbackVideoRef(args.role, args.selectionId);
+      next.video.selection.primary = next.config.video.primary;
+    } else if (args.role === "camera_overlay") {
+      next.config.video.cameraOverlay = fallbackVideoRef(args.role, args.selectionId);
+      next.video.selection.cameraOverlay = next.config.video.cameraOverlay;
+    } else {
+      next.config.video.microphone = fallbackVideoRef(args.role, args.selectionId);
+      next.video.selection.microphone = next.config.video.microphone;
+    }
+    next.video.selectionRevision += 1;
+    next.video.previewedRevision = null;
+    next.video.phase =
+      next.config.video.baseScene && next.config.video.primary
+        ? "ready"
+        : "needs_selection";
+  });
+}
+
+function fallbackStudioVideoClear(role) {
+  return bumpStudio((next) => {
+    if (role === "primary") {
+      next.config.video.primary = null;
+      next.video.selection.primary = null;
+    } else if (role === "camera_overlay") {
+      next.config.video.cameraOverlay = null;
+      next.video.selection.cameraOverlay = null;
+    } else {
+      next.config.video.microphone = null;
+      next.video.selection.microphone = null;
+    }
+    next.video.selectionRevision += 1;
+    next.video.phase = "needs_selection";
+  });
+}
+
+function fallbackStudioVideoPreset(preset) {
+  return bumpStudio((next) => {
+    next.config.video.cameraOverlayPreset = preset;
+    next.video.selection.cameraOverlayPreset = preset;
+    next.video.selectionRevision += 1;
+  });
+}
+
+function fallbackStudioVideoPrepare() {
+  const snapshot = bumpStudio((next) => {
+    next.video.phase = "prepared";
+    next.video.previewedRevision = next.video.selectionRevision;
+    next.video.preview = {
+      kind: "fresh",
+      revision: next.video.selectionRevision,
+    };
+    next.video.composition = {
+      prepared: true,
+      baseScene: next.video.selection.baseScene,
+      wrapperScene: { uuid: "fallback-wrapper", name: "NicoFlow Studio - DEMO" },
+    };
+    next.video.operation = { kind: "applied" };
+    next.video.message = "配信の準備ができました。";
+  });
+  return {
+    snapshot: snapshot.video,
+    preview: {
+      dataUrl: fallbackVideoDataUrl(),
+      capturedAt: new Date().toISOString(),
+    },
+  };
+}
+
+function fallbackStudioVideoMute(muted) {
+  return bumpStudio((next) => {
+    next.video.microphoneMuted = Boolean(muted);
+  });
+}
+
+function fallbackVideoDataUrl() {
+  return "data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='360'%3E%3Crect width='640' height='360' fill='%23252a35'/%3E%3Ctext x='320' y='188' text-anchor='middle' fill='%23f4f7fb' font-size='24'%3ENicoFlow Preview%3C/text%3E%3C/svg%3E";
 }
 
 function fallbackStudioCreateSlot(label, fit = "contain") {
@@ -624,6 +875,11 @@ function errorText(error) {
   }
 }
 
+function errorCode(error) {
+  if (typeof error === "string") return error;
+  return error?.code ?? error?.error?.code ?? null;
+}
+
 function formatNumber(value) {
   return new Intl.NumberFormat("ja-JP").format(Number(value) || 0);
 }
@@ -818,32 +1074,228 @@ function renderStudio() {
 
   renderStudioImage(active);
   renderStudioHistory(active);
+  renderStudioVideo();
 
   const apply = studio.image?.apply ?? { kind: "idle" };
   const imageInputAvailable = canApplyImage(studio) && !studioActionBusy;
   const obsReady = obsPhase === "ready";
+  const videoStartAllowed = canStartVideoStream(studio);
   elements.studioPrepareButton.disabled =
     studioActionBusy ||
     ["launching", "connecting"].includes(obsPhase);
   elements.studioStartButton.disabled =
-    studioActionBusy || !obsReady || !["idle", "error"].includes(streamPhase);
+    studioActionBusy ||
+    !obsReady ||
+    !["idle", "error"].includes(streamPhase) ||
+    !videoStartAllowed;
   elements.studioStopButton.disabled =
     studioActionBusy || !["live", "unknown"].includes(streamPhase);
   elements.studioShowButton.disabled = !canRecoverObs(studio, studioRecoveryBusy);
-  elements.studioAddSlotButton.disabled = studioActionBusy || !enabled;
+  elements.studioAddSlotButton.disabled =
+    studioActionBusy || !enabled || videoSelectionLocked(studio);
   elements.studioDropzone.setAttribute(
     "aria-disabled",
     String(!imageInputAvailable),
   );
   elements.studioFileInput.disabled = !imageInputAvailable;
-  elements.studioFit.disabled = !active || !imageInputAvailable;
+  elements.studioFit.disabled =
+    !active || !imageInputAvailable || videoSelectionLocked(studio);
 
   const warning =
     apply.kind === "failed" || apply.kind === "uncertain"
       ? apply.message || "画像の状態を確認してください。"
-      : studio.obs?.message;
+      : studio.video?.message || studio.obs?.message;
   elements.studioWarning.textContent = warning ?? "";
   elements.studioWarning.hidden = !warning;
+}
+
+function renderStudioVideo() {
+  const video = studio.video ?? EMPTY_STUDIO_STATE.video;
+  const configVideo = studio.config?.video ?? DEFAULT_CONFIG.studio.video;
+  const locked = videoSelectionLocked(studio);
+  const videoEnabled = Boolean(configVideo.enabled);
+  const consented = Boolean(configVideo.consentVersion);
+  const revision = Number(video.selectionRevision) || 0;
+
+  elements.studioVideoEnabled.checked = videoEnabled;
+  elements.studioVideoEnabled.disabled =
+    studioActionBusy || ["disabling", "uncertain"].includes(video.phase);
+  elements.studioVideoConsent.hidden = !studio.enabled || consented;
+  elements.studioVideoSetup.hidden = !videoEnabled;
+  elements.studioVideoPhase.textContent = videoPhaseLabel(video.phase);
+  elements.studioVideoPhase.parentElement.dataset.state =
+    video.phase === "prepared" || video.phase === "ready"
+      ? "ready"
+      : video.phase === "needs_attention" ||
+          video.phase === "failed" ||
+          video.phase === "uncertain" ||
+          video.phase === "unsupported"
+        ? "error"
+        : video.phase === "preparing" || video.phase === "disabling"
+          ? "busy"
+          : "idle";
+  elements.studioVideoDetail.textContent =
+    video.message ||
+    (videoEnabled
+      ? "配信方法、土台シーン、映像を選択してください。"
+      : "動画配信は無効です。");
+  elements.studioVideoSummary.textContent = videoEnabled
+    ? `${videoPhaseLabel(video.phase)}${videoPreviewReady(studio) ? " / プレビュー確認済み" : ""}`
+    : "動画配信は無効です。";
+
+  if (
+    videoEnabled &&
+    studio.obs?.phase === "ready" &&
+    studioVideoCatalogs.baseScenes.length === 0
+  ) {
+    void loadStudioVideoBaseScenes(true);
+  }
+
+  if (!studioVideoPurposeDirty) {
+    elements.studioVideoPurpose.value =
+      video.purpose ?? configVideo.purpose ?? "camera";
+  }
+  elements.studioVideoPurpose.disabled = studioActionBusy || locked;
+  renderVideoSelect(
+    elements.studioVideoBaseScene,
+    studioVideoCatalogs.baseScenes,
+    "scene",
+    configVideo.baseScene?.name,
+    "シーンを選択",
+  );
+  elements.studioVideoBaseScene.disabled = studioActionBusy || locked;
+  elements.studioVideoRefreshScenes.disabled =
+    studioActionBusy || locked || studio.obs?.phase !== "ready";
+  elements.studioVideoApplyPurpose.disabled =
+    studioActionBusy ||
+    locked ||
+    !elements.studioVideoBaseScene.value;
+
+  renderVideoSelect(
+    elements.studioVideoPrimary,
+    studioVideoCatalogs.primary,
+    "target",
+    null,
+    video.selection?.primary?.name
+      ? `現在: ${video.selection.primary.name}`
+      : "映像候補を取得してください",
+  );
+  elements.studioVideoPrimary.disabled =
+    studioActionBusy || locked || studioVideoCatalogs.primary.length === 0;
+  elements.studioVideoRefreshPrimary.disabled =
+    studioActionBusy || locked || !videoEnabled;
+  elements.studioVideoUsePrimary.disabled =
+    studioActionBusy || locked || !elements.studioVideoPrimary.value;
+  const obsTargetPath = ["display", "window"].includes(
+    elements.studioVideoPurpose.value,
+  );
+  elements.studioVideoConfirmObsTarget.hidden = !obsTargetPath;
+  elements.studioVideoConfirmObsTarget.disabled = studioActionBusy || locked;
+
+  const showOverlay = elements.studioVideoPurpose.value !== "camera";
+  elements.studioVideoOverlayRole.hidden = !showOverlay;
+  renderVideoSelect(
+    elements.studioVideoOverlay,
+    studioVideoCatalogs.overlay,
+    "target",
+    null,
+    video.selection?.cameraOverlay?.name
+      ? `現在: ${video.selection.cameraOverlay.name}`
+      : "使用しない",
+  );
+  elements.studioVideoOverlay.disabled =
+    studioActionBusy || locked || studioVideoCatalogs.overlay.length === 0;
+  elements.studioVideoRefreshOverlay.disabled =
+    studioActionBusy || locked || !showOverlay;
+  elements.studioVideoUseOverlay.disabled =
+    studioActionBusy || locked || !elements.studioVideoOverlay.value;
+  elements.studioVideoClearOverlay.disabled =
+    studioActionBusy || locked || !video.selection?.cameraOverlay;
+  elements.studioVideoPreset.value =
+    video.selection?.cameraOverlayPreset ??
+    configVideo.cameraOverlayPreset ??
+    "bottom_right";
+  elements.studioVideoPreset.disabled =
+    studioActionBusy || locked || !video.selection?.cameraOverlay;
+
+  renderVideoSelect(
+    elements.studioVideoMicrophone,
+    studioVideoCatalogs.microphone,
+    "target",
+    null,
+    video.selection?.microphone?.name
+      ? `現在: ${video.selection.microphone.name}`
+      : "使用しない",
+  );
+  elements.studioVideoMicrophone.disabled =
+    studioActionBusy || locked || studioVideoCatalogs.microphone.length === 0;
+  elements.studioVideoRefreshMicrophone.disabled =
+    studioActionBusy || !videoEnabled;
+  elements.studioVideoUseMicrophone.disabled =
+    studioActionBusy || locked || !elements.studioVideoMicrophone.value;
+  elements.studioVideoClearMicrophone.disabled =
+    studioActionBusy || locked || !video.selection?.microphone;
+  elements.studioVideoMuted.checked = Boolean(video.microphoneMuted);
+  elements.studioVideoMuted.disabled =
+    studioActionBusy ||
+    !video.selection?.microphone ||
+    !["prepared", "needs_preview", "needs_attention"].includes(video.phase);
+
+  const hasRequiredSelection = Boolean(
+    configVideo.baseScene && configVideo.primary,
+  );
+  elements.studioVideoPrepareButton.disabled =
+    studioActionBusy ||
+    !canPrepareVideo(studio) ||
+    !hasRequiredSelection ||
+    video.disableRequested;
+  elements.studioVideoPreviewButton.disabled =
+    studioActionBusy ||
+    locked ||
+    !video.composition?.prepared ||
+    !["prepared", "needs_preview", "needs_attention"].includes(video.phase);
+  elements.studioVideoMigration.disabled = studioActionBusy || locked;
+
+  const previewCurrent =
+    studioVideoPreviewUrl &&
+    studioVideoPreviewRevision === revision &&
+    videoPreviewReady(studio);
+  if (!previewCurrent) {
+    studioVideoPreviewUrl = "";
+    studioVideoPreviewRevision = null;
+  }
+  elements.studioVideoPreview.hidden = !previewCurrent;
+  elements.studioVideoPreviewPlaceholder.hidden = previewCurrent;
+  if (previewCurrent) {
+    elements.studioVideoPreview.src = studioVideoPreviewUrl;
+  } else {
+    elements.studioVideoPreview.removeAttribute("src");
+  }
+}
+
+function renderVideoSelect(element, options, idField, selectedLabel, placeholder) {
+  const current = element.value;
+  element.replaceChildren(optionNode("", placeholder));
+  for (const item of options) {
+    element.append(
+      optionNode(
+        idField === "scene" ? item.selectionId : item.selectionId,
+        `${item.label}${item.isCurrentProgramScene ? "（現在のシーン）" : ""}${
+          item.available === false ? "（利用不可）" : ""
+        }`,
+      ),
+    );
+  }
+  if (options.some((item) => item.selectionId === current)) {
+    element.value = current;
+    return;
+  }
+  const matchingLabel = selectedLabel
+    ? options.find((item) => item.label === selectedLabel)
+    : null;
+  if (matchingLabel) {
+    element.value = matchingLabel.selectionId;
+  }
 }
 
 function renderStudioImage(slot) {
@@ -1405,8 +1857,8 @@ async function refreshStudio() {
   }
 }
 
-async function runStudioAction(action) {
-  if (studioActionBusy) return;
+async function runStudioAction(action, recover) {
+  if (studioActionBusy) return false;
   studioActionBusy = true;
   renderStudio();
   try {
@@ -1417,12 +1869,236 @@ async function runStudioAction(action) {
       setStudioSnapshot(response);
     }
     await refreshStudio();
+    return true;
   } catch (error) {
-    showToast(errorText(error), true);
+    let recovered = false;
+    if (recover) {
+      try {
+        recovered = await recover(error);
+      } catch (recoveryError) {
+        error = recoveryError;
+      }
+    }
+    if (!recovered) showToast(errorText(error), true);
     await refreshStudio();
+    return false;
   } finally {
     studioActionBusy = false;
     renderStudio();
+  }
+}
+
+async function loadStudioVideoBaseScenes(silent = false) {
+  if (studioVideoCatalogLoading.has("scenes")) return;
+  if (!silent) {
+    studioActionBusy = true;
+    renderStudio();
+  }
+  studioVideoCatalogLoading.add("scenes");
+  try {
+    studioVideoCatalogs.baseScenes = await invoke(
+      "studio_video_list_base_scenes",
+    );
+  } catch (error) {
+    if (!silent) showToast(errorText(error), true);
+  } finally {
+    studioVideoCatalogLoading.delete("scenes");
+    if (!silent) {
+      studioActionBusy = false;
+      await refreshStudio();
+      renderStudio();
+    } else {
+      renderStudioVideo();
+    }
+  }
+}
+
+async function setStudioVideoPurpose() {
+  const purpose = elements.studioVideoPurpose.value;
+  const baseSceneSelectionId = elements.studioVideoBaseScene.value;
+  if (!baseSceneSelectionId) {
+    showToast("土台にするシーンを選択してください", true);
+    return;
+  }
+  studioVideoCatalogs.primary = [];
+  studioVideoCatalogs.overlay = [];
+  const applied = await runStudioAction(
+    () =>
+      invoke("studio_video_set_purpose", {
+        purpose,
+        baseSceneSelectionId,
+      }),
+    async (error) => {
+      if (errorCode(error) !== "VIDEO_TARGET_CATALOG_EXPIRED") return false;
+      await loadStudioVideoBaseScenes(true);
+      showToast(
+        "シーン一覧を更新しました。土台にするシーンを選び直してください",
+        true,
+      );
+      return true;
+    },
+  );
+  if (applied) studioVideoPurposeDirty = false;
+  renderStudioVideo();
+}
+
+async function loadStudioVideoTargets(role) {
+  const key =
+    role === "camera_overlay"
+      ? "overlay"
+      : role === "microphone"
+        ? "microphone"
+        : "primary";
+  if (studioVideoCatalogLoading.has(key) || studioActionBusy) return;
+  studioActionBusy = true;
+  renderStudio();
+  studioVideoCatalogLoading.add(key);
+  try {
+    studioVideoCatalogs[key] = await invoke("studio_video_list_targets", {
+      role,
+    });
+    if (studioVideoCatalogs[key].length === 0) {
+      showToast("利用できる映像候補がありません。OBS の権限を確認してください", true);
+    }
+  } catch (error) {
+    showToast(errorText(error), true);
+  } finally {
+    studioVideoCatalogLoading.delete(key);
+    studioActionBusy = false;
+    await refreshStudio();
+    renderStudio();
+  }
+}
+
+async function selectStudioVideoTarget(role) {
+  const key =
+    role === "camera_overlay"
+      ? "overlay"
+      : role === "microphone"
+        ? "microphone"
+        : "primary";
+  const selectionId = elements[
+    key === "overlay"
+      ? "studioVideoOverlay"
+      : key === "microphone"
+        ? "studioVideoMicrophone"
+        : "studioVideoPrimary"
+  ].value;
+  if (!selectionId) return;
+  await runStudioAction(() =>
+    invoke("studio_video_select_target", { role, selectionId }),
+  );
+}
+
+async function clearStudioVideoRole(role) {
+  await runStudioAction(() =>
+    invoke("studio_video_clear_role", { role }),
+  );
+}
+
+async function confirmStudioObsTarget() {
+  await runStudioAction(() => invoke("studio_video_confirm_obs_target"));
+}
+
+async function changeStudioVideoPreset() {
+  const preset = elements.studioVideoPreset.value;
+  await runStudioAction(() =>
+    invoke("studio_video_set_overlay_preset", {
+      preset,
+    }),
+  );
+}
+
+async function acceptStudioVideoTerms() {
+  if (!elements.studioVideoConsentCheckbox.checked) {
+    showToast("映像・音声の取得条件への同意が必要です", true);
+    return;
+  }
+  studioActionBusy = true;
+  renderStudio();
+  try {
+    await invoke("studio_video_accept_terms", {
+      consentVersion: "2026-12-12",
+    });
+    const snapshot = await invoke("studio_video_enable", { enabled: true });
+    setStudioSnapshot(snapshot);
+  } catch (error) {
+    showToast(errorText(error), true);
+  } finally {
+    studioActionBusy = false;
+    await refreshStudio();
+    renderStudio();
+  }
+}
+
+async function toggleStudioVideoEnabled() {
+  const enabled = elements.studioVideoEnabled.checked;
+  if (enabled && !studio.config?.video?.consentVersion) {
+    elements.studioVideoEnabled.checked = false;
+    elements.studioVideoConsent.hidden = false;
+    elements.studioVideoConsentCheckbox.focus();
+    return;
+  }
+  await runStudioAction(() =>
+    invoke("studio_video_enable", { enabled }),
+  );
+}
+
+async function prepareStudioVideo() {
+  if (studioActionBusy || !canPrepareVideo(studio)) return;
+  studioActionBusy = true;
+  renderStudio();
+  try {
+    const result = await invoke("studio_video_prepare", {
+      migrationAccepted: elements.studioVideoMigration.checked,
+    });
+    if (result?.preview?.dataUrl) {
+      studioVideoPreviewUrl = result.preview.dataUrl;
+      studioVideoPreviewRevision = studio.video?.selectionRevision ?? null;
+    }
+  } catch (error) {
+    showToast(errorText(error), true);
+  } finally {
+    studioActionBusy = false;
+    await refreshStudio();
+    if (studioVideoPreviewUrl) {
+      studioVideoPreviewRevision = studio.video?.selectionRevision ?? null;
+    }
+    renderStudio();
+  }
+}
+
+async function previewStudioVideo() {
+  if (studioActionBusy) return;
+  studioActionBusy = true;
+  renderStudio();
+  try {
+    const frame = await invoke("studio_video_preview");
+    if (frame?.dataUrl) {
+      studioVideoPreviewUrl = frame.dataUrl;
+      studioVideoPreviewRevision = studio.video?.selectionRevision ?? null;
+    }
+  } catch (error) {
+    showToast(errorText(error), true);
+  } finally {
+    studioActionBusy = false;
+    await refreshStudio();
+    renderStudio();
+  }
+}
+
+async function toggleStudioVideoMuted() {
+  if (studioActionBusy) return;
+  const muted = elements.studioVideoMuted.checked;
+  try {
+    const snapshot = await invoke("studio_video_set_microphone_muted", {
+      muted,
+    });
+    if (snapshot?.revision !== undefined) setStudioSnapshot(snapshot);
+  } catch (error) {
+    elements.studioVideoMuted.checked = !muted;
+    showToast(errorText(error), true);
+    await refreshStudio();
   }
 }
 
@@ -1718,6 +2394,54 @@ function bindEvents() {
     runStudioAction(() => invoke("studio_stop_stream")),
   );
   elements.studioShowButton.addEventListener("click", showObsRecovery);
+  elements.studioVideoEnabled.addEventListener("change", toggleStudioVideoEnabled);
+  elements.studioVideoConsentButton.addEventListener("click", acceptStudioVideoTerms);
+  elements.studioVideoRefreshScenes.addEventListener("click", () =>
+    loadStudioVideoBaseScenes(false),
+  );
+  elements.studioVideoApplyPurpose.addEventListener("click", setStudioVideoPurpose);
+  elements.studioVideoPurpose.addEventListener("change", () => {
+    studioVideoPurposeDirty = true;
+  });
+  elements.studioVideoRefreshPrimary.addEventListener("click", () =>
+    loadStudioVideoTargets("primary"),
+  );
+  elements.studioVideoUsePrimary.addEventListener("click", () =>
+    selectStudioVideoTarget("primary"),
+  );
+  elements.studioVideoConfirmObsTarget.addEventListener(
+    "click",
+    confirmStudioObsTarget,
+  );
+  elements.studioVideoRefreshOverlay.addEventListener("click", () =>
+    loadStudioVideoTargets("camera_overlay"),
+  );
+  elements.studioVideoUseOverlay.addEventListener("click", () =>
+    selectStudioVideoTarget("camera_overlay"),
+  );
+  elements.studioVideoClearOverlay.addEventListener("click", () =>
+    clearStudioVideoRole("camera_overlay"),
+  );
+  elements.studioVideoRefreshMicrophone.addEventListener("click", () =>
+    loadStudioVideoTargets("microphone"),
+  );
+  elements.studioVideoUseMicrophone.addEventListener("click", () =>
+    selectStudioVideoTarget("microphone"),
+  );
+  elements.studioVideoClearMicrophone.addEventListener("click", () =>
+    clearStudioVideoRole("microphone"),
+  );
+  elements.studioVideoPreset.addEventListener("change", changeStudioVideoPreset);
+  elements.studioVideoPrepareButton.addEventListener("click", prepareStudioVideo);
+  elements.studioVideoPreviewButton.addEventListener("click", previewStudioVideo);
+  elements.studioVideoMuted.addEventListener("change", toggleStudioVideoMuted);
+  for (const select of [
+    elements.studioVideoPrimary,
+    elements.studioVideoOverlay,
+    elements.studioVideoMicrophone,
+  ]) {
+    select.addEventListener("change", renderStudioVideo);
+  }
   elements.studioSlotSelect.addEventListener("change", selectStudioSlot);
   elements.studioAddSlotButton.addEventListener("click", openStudioSlotDialog);
   elements.studioSlotMode.addEventListener("change", updateStudioSlotMode);

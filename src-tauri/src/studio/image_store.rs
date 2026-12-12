@@ -56,6 +56,9 @@ impl ImageStore {
     }
 
     pub fn default_root() -> PathBuf {
+        if let Some(path) = std::env::var_os("NICOFLOW_STUDIO_DATA_ROOT") {
+            return PathBuf::from(path);
+        }
         directories::ProjectDirs::from("", "", "NicoFlow")
             .map(|dirs| dirs.data_dir().join("studio"))
             .unwrap_or_else(|| PathBuf::from("studio"))

@@ -26,6 +26,10 @@ use super::obs_image_transport::ObsImageTransport;
 use super::types::{
     CanvasSize, ObsCapabilities, ObsEvent, ObsEventKind, ObsTransform, SceneItemRef, StreamStatus,
 };
+use super::video::{
+    CaptureTargetItem, CreatedVideoInput, ObsVideoTransport, VideoCapabilities, VideoInputInfo,
+    VideoSceneInfo, VideoSceneItem,
+};
 
 const OBS_HOST: &str = "127.0.0.1";
 const OBS_WEBSOCKET_PORT: u16 = 4455;
@@ -401,6 +405,541 @@ impl ObsImageTransport for ObwsImageTransport {
             .await
             .map_err(|error| StudioError::StreamStopFailed(error.to_string()))
     }
+}
+
+#[async_trait]
+impl ObsVideoTransport for ObwsImageTransport {
+    async fn video_capabilities(&self) -> Result<VideoCapabilities, StudioError> {
+        let version = self.video_query("GetVersion", Value::Null).await?;
+        let input_kinds = self
+            .video_query("GetInputKindList", json!({"unversioned": false}))
+            .await?;
+        Ok(VideoCapabilities {
+            obs_version: version
+                .get("obsVersion")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            available_requests: string_array(version.get("availableRequests")),
+            input_kinds: string_array(input_kinds.get("inputKinds")),
+            supported_image_formats: string_array(version.get("supportedImageFormats")),
+        })
+    }
+
+    async fn video_canvas_size(&self) -> Result<CanvasSize, StudioError> {
+        let response = self.video_query("GetVideoSettings", Value::Null).await?;
+        let width = response
+            .get("baseWidth")
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| StudioError::VideoProtocol("video width is missing".into()))?;
+        let height = response
+            .get("baseHeight")
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| StudioError::VideoProtocol("video height is missing".into()))?;
+        Ok(CanvasSize { width, height })
+    }
+
+    async fn video_input_default_settings(&self, kind: &str) -> Result<Value, StudioError> {
+        let response = self
+            .video_query("GetInputDefaultSettings", json!({"inputKind": kind}))
+            .await?;
+        Ok(response
+            .get("inputDefaultSettings")
+            .cloned()
+            .unwrap_or(Value::Null))
+    }
+
+    async fn video_list_inputs(&self) -> Result<Vec<VideoInputInfo>, StudioError> {
+        let response = self.video_query("GetInputList", Value::Null).await?;
+        Ok(objects(response.get("inputs"))
+            .into_iter()
+            .filter_map(|input| {
+                Some(VideoInputInfo {
+                    uuid: input.get("inputUuid")?.as_str()?.to_owned(),
+                    name: input.get("inputName")?.as_str()?.to_owned(),
+                    kind: input
+                        .get("unversionedInputKind")
+                        .or_else(|| input.get("inputKind"))
+                        .and_then(Value::as_str)?
+                        .to_owned(),
+                })
+            })
+            .collect())
+    }
+
+    async fn video_list_scenes(&self) -> Result<Vec<VideoSceneInfo>, StudioError> {
+        let response = self.video_query("GetSceneList", Value::Null).await?;
+        Ok(objects(response.get("scenes"))
+            .into_iter()
+            .filter_map(video_scene_from_value)
+            .collect())
+    }
+
+    async fn video_scene(&self, uuid: &str) -> Result<Option<VideoSceneInfo>, StudioError> {
+        Ok(self
+            .video_list_scenes()
+            .await?
+            .into_iter()
+            .find(|scene| scene.uuid == uuid))
+    }
+
+    async fn video_current_scene(&self) -> Result<VideoSceneInfo, StudioError> {
+        let response = self
+            .video_query("GetCurrentProgramScene", Value::Null)
+            .await?;
+        let uuid = response
+            .get("currentProgramSceneUuid")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let name = response
+            .get("currentProgramSceneName")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if uuid.is_empty() || name.is_empty() {
+            return Err(StudioError::Video("BASE_SCENE_REQUIRED"));
+        }
+        Ok(VideoSceneInfo {
+            uuid: uuid.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    async fn video_set_current_scene(&self, uuid: &str) -> Result<(), StudioError> {
+        self.video_query("SetCurrentProgramScene", json!({"sceneUuid": uuid}))
+            .await
+            .map(|_| ())
+    }
+
+    async fn video_create_scene(&self, name: &str) -> Result<VideoSceneInfo, StudioError> {
+        let response = self
+            .video_query("CreateScene", json!({"sceneName": name}))
+            .await?;
+        let uuid = response
+            .get("sceneUuid")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or(StudioError::Video("SOURCE_UUID_UNAVAILABLE"))?;
+        Ok(VideoSceneInfo {
+            uuid: uuid.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    async fn video_remove_scene(&self, uuid: &str) -> Result<(), StudioError> {
+        self.video_query("RemoveScene", json!({"sceneUuid": uuid}))
+            .await
+            .map(|_| ())
+    }
+
+    async fn video_create_input(
+        &self,
+        staging_scene_uuid: &str,
+        name: &str,
+        kind: &str,
+        settings: Value,
+    ) -> Result<CreatedVideoInput, StudioError> {
+        let response = self
+            .video_query(
+                "CreateInput",
+                json!({
+                    "sceneUuid": staging_scene_uuid,
+                    "inputName": name,
+                    "inputKind": kind,
+                    "inputSettings": settings,
+                    "sceneItemEnabled": true
+                }),
+            )
+            .await?;
+        let input_uuid = response
+            .get("inputUuid")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or(StudioError::Video("SOURCE_UUID_UNAVAILABLE"))?;
+        let scene_item_id = response
+            .get("sceneItemId")
+            .and_then(Value::as_i64)
+            .ok_or(StudioError::Video("SOURCE_UUID_UNAVAILABLE"))?;
+        Ok(CreatedVideoInput {
+            input_uuid: input_uuid.to_owned(),
+            input_name: name.to_owned(),
+            scene_uuid: staging_scene_uuid.to_owned(),
+            scene_item_id,
+        })
+    }
+
+    async fn video_input(&self, uuid: &str) -> Result<Option<VideoInputInfo>, StudioError> {
+        Ok(self
+            .video_list_inputs()
+            .await?
+            .into_iter()
+            .find(|input| input.uuid == uuid))
+    }
+
+    async fn video_input_settings(&self, uuid: &str) -> Result<Value, StudioError> {
+        let response = self
+            .video_query("GetInputSettings", json!({"inputUuid": uuid}))
+            .await?;
+        Ok(response
+            .get("inputSettings")
+            .cloned()
+            .unwrap_or(Value::Null))
+    }
+
+    async fn video_set_input_settings(
+        &self,
+        uuid: &str,
+        settings: Value,
+    ) -> Result<(), StudioError> {
+        self.video_query(
+            "SetInputSettings",
+            json!({"inputUuid": uuid, "inputSettings": settings, "overlay": true}),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn video_target_items(
+        &self,
+        input_uuid: &str,
+        property: &str,
+    ) -> Result<Vec<CaptureTargetItem>, StudioError> {
+        let input = self
+            .video_input(input_uuid)
+            .await?
+            .ok_or(StudioError::Video("SOURCE_MISSING"))?;
+        // This property-list API crashes obs-websocket for macOS screen_capture.
+        if input.kind == "screen_capture" {
+            return Err(StudioError::Video("VIDEO_TARGET_CATALOG_UNSAFE"));
+        }
+        let response = self
+            .video_query(
+                "GetInputPropertiesListPropertyItems",
+                json!({"inputUuid": input_uuid, "propertyName": property}),
+            )
+            .await?;
+        Ok(objects(response.get("propertyItems"))
+            .into_iter()
+            .filter_map(|item| {
+                Some(CaptureTargetItem {
+                    label: item.get("itemName")?.as_str()?.to_owned(),
+                    value: item.get("itemValue")?.clone(),
+                    enabled: item
+                        .get("itemEnabled")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true),
+                })
+            })
+            .collect())
+    }
+
+    async fn video_remove_input(&self, uuid: &str) -> Result<(), StudioError> {
+        self.video_query("RemoveInput", json!({"inputUuid": uuid}))
+            .await
+            .map(|_| ())
+    }
+
+    async fn video_create_scene_item(
+        &self,
+        scene_uuid: &str,
+        source_uuid: &str,
+        enabled: bool,
+    ) -> Result<i64, StudioError> {
+        let response = self
+            .video_query(
+                "CreateSceneItem",
+                json!({
+                    "sceneUuid": scene_uuid,
+                    "sourceUuid": source_uuid,
+                    "sceneItemEnabled": enabled
+                }),
+            )
+            .await?;
+        response
+            .get("sceneItemId")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| StudioError::VideoProtocol("scene item id is missing".into()))
+    }
+
+    async fn video_remove_scene_item(
+        &self,
+        scene_uuid: &str,
+        item_id: i64,
+    ) -> Result<(), StudioError> {
+        self.video_query(
+            "RemoveSceneItem",
+            json!({"sceneUuid": scene_uuid, "sceneItemId": item_id}),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn video_set_scene_item_index(
+        &self,
+        scene_uuid: &str,
+        item_id: i64,
+        index: i64,
+    ) -> Result<(), StudioError> {
+        self.video_query(
+            "SetSceneItemIndex",
+            json!({
+                "sceneUuid": scene_uuid,
+                "sceneItemId": item_id,
+                "sceneItemIndex": index
+            }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn video_scene_items(
+        &self,
+        scene_uuid: &str,
+    ) -> Result<Vec<VideoSceneItem>, StudioError> {
+        let response = self
+            .video_query("GetSceneItemList", json!({"sceneUuid": scene_uuid}))
+            .await?;
+        Ok(objects(response.get("sceneItems"))
+            .into_iter()
+            .filter_map(video_scene_item_from_value)
+            .collect())
+    }
+
+    async fn video_group_items(
+        &self,
+        group_name: &str,
+    ) -> Result<Vec<VideoSceneItem>, StudioError> {
+        let response = self
+            .video_query("GetGroupSceneItemList", json!({"sceneName": group_name}))
+            .await?;
+        Ok(objects(response.get("sceneItems"))
+            .into_iter()
+            .filter_map(video_scene_item_from_value)
+            .collect())
+    }
+
+    async fn video_scene_item_transform(
+        &self,
+        scene_uuid: &str,
+        item_id: i64,
+    ) -> Result<ObsTransform, StudioError> {
+        let response = self
+            .video_query(
+                "GetSceneItemTransform",
+                json!({"sceneUuid": scene_uuid, "sceneItemId": item_id}),
+            )
+            .await?;
+        observation_transform_from_value(
+            response
+                .get("sceneItemTransform")
+                .ok_or_else(|| StudioError::VideoProtocol("transform is missing".into()))?,
+        )
+    }
+
+    async fn video_set_scene_item_transform(
+        &self,
+        scene_uuid: &str,
+        item_id: i64,
+        transform: &ObsTransform,
+    ) -> Result<(), StudioError> {
+        self.video_query(
+            "SetSceneItemTransform",
+            json!({
+                "sceneUuid": scene_uuid,
+                "sceneItemId": item_id,
+                "sceneItemTransform": observation_transform_to_value(transform)
+            }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn video_input_mute(&self, input_uuid: &str) -> Result<bool, StudioError> {
+        let response = self
+            .video_query("GetInputMute", json!({"inputUuid": input_uuid}))
+            .await?;
+        response
+            .get("inputMuted")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| StudioError::VideoProtocol("input mute is missing".into()))
+    }
+
+    async fn video_set_input_mute(&self, input_uuid: &str, muted: bool) -> Result<(), StudioError> {
+        self.video_query(
+            "SetInputMute",
+            json!({"inputUuid": input_uuid, "inputMuted": muted}),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    async fn video_screenshot_data_url(&self, source_uuid: &str) -> Result<String, StudioError> {
+        let response = self
+            .video_query(
+                "GetSourceScreenshot",
+                json!({
+                    "sourceUuid": source_uuid,
+                    "imageFormat": "jpeg",
+                    "imageWidth": 640,
+                    "imageCompressionQuality": 70
+                }),
+            )
+            .await?;
+        response
+            .get("imageData")
+            .and_then(Value::as_str)
+            .filter(|value| value.starts_with("data:image/jpeg;base64,"))
+            .map(str::to_owned)
+            .ok_or(StudioError::Video("VIDEO_PREVIEW_FAILED"))
+    }
+}
+
+impl ObwsImageTransport {
+    async fn video_query(
+        &self,
+        request_type: &str,
+        request_data: Value,
+    ) -> Result<Value, StudioError> {
+        self.raw_query(request_type, request_data)
+            .await
+            .map_err(|error| match error {
+                StudioError::ObsDisconnected => StudioError::ObsDisconnected,
+                _ => StudioError::VideoProtocol(format!("{request_type} failed")),
+            })
+    }
+}
+
+fn string_array(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn objects(value: Option<&Value>) -> Vec<&serde_json::Map<String, Value>> {
+    value
+        .and_then(Value::as_array)
+        .map(|values| values.iter().filter_map(Value::as_object).collect())
+        .unwrap_or_default()
+}
+
+fn video_scene_from_value(scene: &serde_json::Map<String, Value>) -> Option<VideoSceneInfo> {
+    Some(VideoSceneInfo {
+        uuid: scene.get("sceneUuid")?.as_str()?.to_owned(),
+        name: scene.get("sceneName")?.as_str()?.to_owned(),
+    })
+}
+
+fn video_scene_item_from_value(item: &serde_json::Map<String, Value>) -> Option<VideoSceneItem> {
+    Some(VideoSceneItem {
+        item_id: item.get("sceneItemId")?.as_i64()?,
+        index: item
+            .get("sceneItemIndex")
+            .and_then(Value::as_i64)
+            .unwrap_or_default(),
+        source_uuid: item.get("sourceUuid")?.as_str()?.to_owned(),
+        source_name: item
+            .get("sourceName")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        source_type: item
+            .get("sourceType")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        input_kind: item
+            .get("inputKind")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        enabled: item
+            .get("sceneItemEnabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        is_group: item
+            .get("isGroup")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+fn observation_transform_from_value(transform: &Value) -> Result<ObsTransform, StudioError> {
+    fn number(transform: &Value, key: &str) -> Result<f32, StudioError> {
+        transform
+            .get(key)
+            .and_then(Value::as_f64)
+            .map(|value| value as f32)
+            .ok_or_else(|| StudioError::VideoProtocol(format!("transform {key} is missing")))
+    }
+    fn integer(transform: &Value, key: &str) -> i32 {
+        transform
+            .get(key)
+            .and_then(Value::as_i64)
+            .and_then(|value| i32::try_from(value).ok())
+            .unwrap_or_default()
+    }
+    Ok(ObsTransform {
+        position_x: number(transform, "positionX")?,
+        position_y: number(transform, "positionY")?,
+        scale_x: number(transform, "scaleX")?,
+        scale_y: number(transform, "scaleY")?,
+        rotation: number(transform, "rotation")?,
+        alignment: integer(transform, "alignment"),
+        bounds_type: transform
+            .get("boundsType")
+            .and_then(Value::as_str)
+            .unwrap_or("OBS_BOUNDS_NONE")
+            .to_owned(),
+        bounds_alignment: integer(transform, "boundsAlignment"),
+        bounds_width: transform
+            .get("boundsWidth")
+            .and_then(Value::as_f64)
+            .map(|value| value as f32),
+        bounds_height: transform
+            .get("boundsHeight")
+            .and_then(Value::as_f64)
+            .map(|value| value as f32),
+        crop_left: integer(transform, "cropLeft"),
+        crop_right: integer(transform, "cropRight"),
+        crop_top: integer(transform, "cropTop"),
+        crop_bottom: integer(transform, "cropBottom"),
+        source_width: number(transform, "sourceWidth")?,
+        source_height: number(transform, "sourceHeight")?,
+    })
+}
+
+fn observation_transform_to_value(transform: &ObsTransform) -> Value {
+    let dimensions_allowed = transform.bounds_type != "OBS_BOUNDS_NONE";
+    let mut value = json!({
+        "positionX": transform.position_x,
+        "positionY": transform.position_y,
+        "scaleX": transform.scale_x,
+        "scaleY": transform.scale_y,
+        "rotation": transform.rotation,
+        "alignment": transform.alignment,
+        "boundsType": transform.bounds_type,
+        "boundsAlignment": transform.bounds_alignment,
+        "cropLeft": transform.crop_left.max(0),
+        "cropRight": transform.crop_right.max(0),
+        "cropTop": transform.crop_top.max(0),
+        "cropBottom": transform.crop_bottom.max(0)
+    });
+    if dimensions_allowed {
+        if let Some(width) = transform.bounds_width {
+            value["boundsWidth"] = json!(width);
+        }
+        if let Some(height) = transform.bounds_height {
+            value["boundsHeight"] = json!(height);
+        }
+    }
+    value
 }
 
 impl ObwsImageTransport {

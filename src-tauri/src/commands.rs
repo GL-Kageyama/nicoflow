@@ -7,7 +7,9 @@ use serde_json::Value;
 use tauri::Emitter;
 use tauri::State;
 
-use crate::config::{self, Config, FieldError, ImageFit};
+use crate::config::{
+    self, CameraOverlayPreset, Config, FieldError, ImageFit, VideoPurpose, VideoSourceRole,
+};
 use crate::doctor::{self, Check};
 use crate::output::{obs::ObsState, EnsureResult, Output};
 use crate::source;
@@ -16,7 +18,10 @@ use crate::state::{
     ServerStats, Snapshot,
 };
 use crate::studio::types::EngineError;
-use crate::studio::{ImportedAsset, StudioSnapshot};
+use crate::studio::{
+    CaptureTargetOption, ImportedAsset, PreviewFrame, SceneOption, StudioSnapshot,
+    VideoPrepareResult,
+};
 
 type StudioCommandError = Box<EngineError>;
 
@@ -85,6 +90,20 @@ pub async fn apply_config_patch(
         let _config_guard = state.config_write_lock.lock();
         let previous = state.config();
         let next = config::merge_patch(&previous, patch)?;
+        if previous.studio.enabled && !next.studio.enabled {
+            state.studio.can_disable_studio().map_err(|error| {
+                vec![FieldError {
+                    path: "studio.enabled".into(),
+                    message: error.code().into(),
+                }]
+            })?;
+        }
+        if previous.studio.video.enabled != next.studio.video.enabled {
+            return Err(vec![FieldError {
+                path: "studio.video.enabled".into(),
+                message: "STUDIO_VIDEO_COMMAND_REQUIRED".into(),
+            }]);
+        }
         config::save_to(&state.config_path, &next).map_err(|error| {
             vec![FieldError {
                 path: "config".into(),
@@ -248,6 +267,172 @@ pub async fn studio_stop_stream(
     state: State<'_, Arc<AppState>>,
 ) -> Result<StudioSnapshot, StudioCommandError> {
     let snapshot = state.studio.stop_stream().await.map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_video_accept_terms(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    consent_version: String,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state
+        .studio
+        .video_accept_terms(&consent_version)
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_video_enable(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    enabled: bool,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state
+        .studio
+        .video_set_enabled(enabled)
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_video_list_base_scenes(
+    state: State<'_, Arc<AppState>>,
+) -> Result<Vec<SceneOption>, StudioCommandError> {
+    state
+        .studio
+        .video_list_base_scenes()
+        .await
+        .map_err(studio_error)
+}
+
+#[tauri::command]
+pub async fn studio_video_set_purpose(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    purpose: VideoPurpose,
+    base_scene_selection_id: String,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state
+        .studio
+        .video_set_purpose(purpose, &base_scene_selection_id)
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_video_list_targets(
+    state: State<'_, Arc<AppState>>,
+    role: VideoSourceRole,
+) -> Result<Vec<CaptureTargetOption>, StudioCommandError> {
+    state
+        .studio
+        .video_list_targets(role)
+        .await
+        .map_err(studio_error)
+}
+
+#[tauri::command]
+pub async fn studio_video_select_target(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    role: VideoSourceRole,
+    selection_id: String,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state
+        .studio
+        .video_select_target(role, &selection_id)
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_video_confirm_obs_target(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state
+        .studio
+        .video_confirm_obs_target()
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_video_clear_role(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    role: VideoSourceRole,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state
+        .studio
+        .video_clear_role(role)
+        .await
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_video_set_overlay_preset(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    preset: CameraOverlayPreset,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state
+        .studio
+        .video_set_overlay_preset(preset)
+        .map_err(studio_error)?;
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub async fn studio_video_prepare(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    migration_accepted: bool,
+) -> Result<VideoPrepareResult, StudioCommandError> {
+    let result = state
+        .studio
+        .video_prepare(migration_accepted)
+        .await
+        .map_err(studio_error)?;
+    let snapshot = state.studio.snapshot_sync();
+    let _ = app.emit("studio://state", &snapshot);
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn studio_video_preview(
+    state: State<'_, Arc<AppState>>,
+) -> Result<PreviewFrame, StudioCommandError> {
+    state.studio.video_preview().await.map_err(studio_error)
+}
+
+#[tauri::command]
+pub async fn studio_video_set_microphone_muted(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+    muted: bool,
+) -> Result<StudioSnapshot, StudioCommandError> {
+    let snapshot = state
+        .studio
+        .video_set_microphone_muted(muted)
+        .await
+        .map_err(studio_error)?;
     let _ = app.emit("studio://state", &snapshot);
     Ok(snapshot)
 }

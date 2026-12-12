@@ -22,6 +22,10 @@ use super::types::{
     ObsConnectionSnapshot, ObsEvent, ObsEventKind, ObsTransform, SceneItemRef, SlotId, StreamPhase,
     StreamSnapshot, StudioEvent, StudioSnapshot,
 };
+use super::video::{
+    CaptureTargetOption, PreviewFrame, SceneOption, UnsupportedVideoTransport, VideoController,
+    VideoJournalStore, VideoPrepareResult,
+};
 use super::window_control::WindowAttentionState;
 
 #[cfg(not(test))]
@@ -57,6 +61,7 @@ pub struct StudioController {
     events: broadcast::Sender<StudioEvent>,
     process: Arc<ObsProcessManager>,
     transport: Arc<dyn ObsImageTransport>,
+    video: Arc<VideoController>,
     images: ImageStore,
     slot_locks: Mutex<HashMap<SlotId, Arc<AsyncMutex<()>>>>,
     image_operation_lock: AsyncMutex<()>,
@@ -90,11 +95,13 @@ impl StudioController {
         config_path: PathBuf,
         config_write_lock: Arc<Mutex<()>>,
     ) -> Arc<Self> {
+        let transport = Arc::new(ObwsImageTransport::new());
         Self::with_dependencies_and_config_lock(
             config,
             config_path,
             Arc::new(ObsProcessManager::default()),
-            Arc::new(ObwsImageTransport::new()),
+            transport.clone(),
+            transport,
             ImageStore::new(ImageStore::default_root()),
             config_write_lock,
         )
@@ -107,11 +114,32 @@ impl StudioController {
         transport: Arc<dyn ObsImageTransport>,
         images: ImageStore,
     ) -> Arc<Self> {
+        let video_transport: Arc<dyn super::video::ObsVideoTransport> =
+            Arc::new(UnsupportedVideoTransport);
+        Self::with_dependencies_and_video_transport(
+            config,
+            config_path,
+            process,
+            transport,
+            video_transport,
+            images,
+        )
+    }
+
+    pub(crate) fn with_dependencies_and_video_transport(
+        config: Arc<ArcSwap<Config>>,
+        config_path: PathBuf,
+        process: Arc<ObsProcessManager>,
+        transport: Arc<dyn ObsImageTransport>,
+        video_transport: Arc<dyn super::video::ObsVideoTransport>,
+        images: ImageStore,
+    ) -> Arc<Self> {
         Self::with_dependencies_and_config_lock(
             config,
             config_path,
             process,
             transport,
+            video_transport,
             images,
             Arc::new(Mutex::new(())),
         )
@@ -122,6 +150,7 @@ impl StudioController {
         config_path: PathBuf,
         process: Arc<ObsProcessManager>,
         transport: Arc<dyn ObsImageTransport>,
+        video_transport: Arc<dyn super::video::ObsVideoTransport>,
         images: ImageStore,
         config_write_lock: Arc<Mutex<()>>,
     ) -> Arc<Self> {
@@ -129,6 +158,18 @@ impl StudioController {
         let studio = config.load().studio.clone();
         let mut snapshot = StudioSnapshot::disabled(studio);
         snapshot.enabled = snapshot.config.enabled;
+        let journal_root = config_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("studio");
+        let video = VideoController::new(
+            config.clone(),
+            config_path.clone(),
+            config_write_lock.clone(),
+            video_transport,
+            VideoJournalStore::new(journal_root),
+        );
+        snapshot.video = video.snapshot();
         Arc::new(Self {
             config,
             config_path,
@@ -139,6 +180,7 @@ impl StudioController {
             events,
             process,
             transport,
+            video,
             images,
             slot_locks: Mutex::new(HashMap::new()),
             image_operation_lock: AsyncMutex::new(()),
@@ -156,12 +198,15 @@ impl StudioController {
 
     pub fn refresh_config(&self) {
         let studio = self.studio_config();
+        self.video.sync_config();
+        let video = self.video.snapshot();
         let mut state = self.state.lock();
         let was_enabled = state.snapshot.enabled;
         state.revision = state.revision.saturating_add(1);
         state.snapshot.revision = state.revision;
         state.snapshot.config = studio.clone();
         state.snapshot.enabled = studio.enabled;
+        state.snapshot.video = video;
         if !studio.enabled {
             state.snapshot.obs = ObsConnectionSnapshot::default();
             state.snapshot.stream = StreamSnapshot::default();
@@ -213,7 +258,21 @@ impl StudioController {
         match tokio::time::timeout(Duration::from_millis(700), self.transport.stream_status()).await
         {
             Ok(Ok(status)) => {
+                let active = status.active;
+                let was_live = matches!(
+                    snapshot.stream.phase,
+                    StreamPhase::Live | StreamPhase::Unknown
+                );
                 self.apply_stream_status(status);
+                if was_live && !active {
+                    if let Err(error) = self.video.after_stop().await {
+                        tracing::debug!(
+                            code = error.code(),
+                            "video stream-stop reconciliation needs attention"
+                        );
+                    }
+                    self.sync_video_snapshot();
+                }
                 self.snapshot_sync()
             }
             _ => snapshot,
@@ -412,11 +471,15 @@ impl StudioController {
         if !matches!(current.stream.phase, StreamPhase::Idle | StreamPhase::Error) {
             return Err(StudioError::StreamStartFailed("stream is not idle".into()));
         }
+        self.video.before_start().await?;
+        self.sync_video_snapshot();
         self.mutate_snapshot(|snapshot| {
             snapshot.stream.phase = StreamPhase::Starting;
             snapshot.stream.message = None;
         });
         if let Err(error) = self.transport.start_stream().await {
+            self.video.cancel_start().await;
+            self.sync_video_snapshot();
             self.publish_stream(StreamPhase::Error, Some(error.safe_message().into()));
             return Err(error);
         }
@@ -425,6 +488,7 @@ impl StudioController {
             if let Ok(status) = self.transport.stream_status().await {
                 if status.active {
                     self.apply_stream_status(status);
+                    self.sync_video_snapshot();
                     self.start_event_loop().await?;
                     return Ok(self.snapshot().await);
                 }
@@ -435,6 +499,7 @@ impl StudioController {
             StreamPhase::Error,
             Some("配信開始を確認できませんでした。OBS を表示してください。".into()),
         );
+        self.sync_video_snapshot();
         Err(StudioError::StreamStartFailed(
             "OBS did not report an active stream".into(),
         ))
@@ -466,6 +531,8 @@ impl StudioController {
             if let Ok(status) = self.transport.stream_status().await {
                 if !status.active {
                     self.apply_stream_status(status);
+                    self.video.after_stop().await?;
+                    self.sync_video_snapshot();
                     return Ok(self.snapshot().await);
                 }
             }
@@ -475,6 +542,7 @@ impl StudioController {
             StreamPhase::Error,
             Some("配信停止を確認できませんでした。OBS を表示してください。".into()),
         );
+        self.sync_video_snapshot();
         Err(StudioError::StreamStopFailed(
             "OBS did not report an inactive stream".into(),
         ))
@@ -486,6 +554,7 @@ impl StudioController {
         fit: ImageFit,
     ) -> Result<StudioSnapshot, StudioError> {
         self.ensure_enabled()?;
+        self.ensure_image_configuration_unlocked()?;
         let label = label.trim();
         if label.is_empty() || label.chars().count() > 64 {
             return Err(StudioError::InvalidInput(
@@ -512,6 +581,7 @@ impl StudioController {
             id: uuid::Uuid::new_v4().to_string(),
             label: label.into(),
             source_name,
+            source_uuid: None,
             scene_name: scene,
             mode: ImageSlotMode::Managed,
             fit,
@@ -520,6 +590,8 @@ impl StudioController {
             transform_snapshot: None,
         };
         self.update_studio_config(|studio| studio.image_slots.push(slot))?;
+        self.video.invalidate_image_composition();
+        self.sync_video_snapshot();
         self.refresh_slots().await;
         Ok(self.snapshot().await)
     }
@@ -532,6 +604,7 @@ impl StudioController {
         manage_transform: bool,
     ) -> Result<StudioSnapshot, StudioError> {
         self.ensure_enabled()?;
+        self.ensure_image_configuration_unlocked()?;
         if self
             .studio_config()
             .image_slots
@@ -597,6 +670,7 @@ impl StudioController {
                     id: slot_id.into(),
                     label: source_name.into(),
                     source_name: source_name.into(),
+                    source_uuid: None,
                     scene_name: scene.clone(),
                     mode: ImageSlotMode::Bound,
                     fit: ImageFit::Contain,
@@ -606,6 +680,8 @@ impl StudioController {
                 });
             }
         })?;
+        self.video.invalidate_image_composition();
+        self.sync_video_snapshot();
         self.refresh_slots().await;
         Ok(self.snapshot().await)
     }
@@ -716,6 +792,7 @@ impl StudioController {
         fit: ImageFit,
     ) -> Result<StudioSnapshot, StudioError> {
         self.ensure_enabled()?;
+        self.ensure_image_configuration_unlocked()?;
         let _operation_guard = self
             .image_operation_lock
             .try_lock()
@@ -789,6 +866,8 @@ impl StudioController {
             self.set_slot_fit_in_memory(slot_id, previous_fit);
             return Err(error);
         }
+        self.video.invalidate_image_composition();
+        self.sync_video_snapshot();
         self.refresh_slots().await;
         Ok(self.snapshot().await)
     }
@@ -1371,6 +1450,17 @@ impl StudioController {
                 StreamPhase::Idle
             };
         });
+        if let Err(error) = self
+            .video
+            .on_connected(connection_epoch, status.active)
+            .await
+        {
+            tracing::debug!(
+                code = error.code(),
+                "video capability probe did not block the v2 studio connection"
+            );
+        }
+        self.sync_video_snapshot();
         if let Some(intent) = self.images.load_apply_intent()? {
             self.reconcile_intent(intent).await?;
         }
@@ -1422,7 +1512,9 @@ impl StudioController {
             | StudioError::Busy
             | StudioError::StreamStartFailed(_)
             | StudioError::StreamStopFailed(_)
-            | StudioError::WindowUnsupported => ObsConnectionPhase::NeedsAttention,
+            | StudioError::WindowUnsupported
+            | StudioError::Video(_)
+            | StudioError::VideoProtocol(_) => ObsConnectionPhase::NeedsAttention,
         }
     }
 
@@ -1473,7 +1565,16 @@ impl StudioController {
                 state,
             } => {
                 if let Ok(status) = self.transport.stream_status().await {
+                    let active = status.active;
+                    let was_live = matches!(
+                        self.snapshot_sync().stream.phase,
+                        StreamPhase::Live | StreamPhase::Unknown
+                    );
                     self.apply_stream_status(status);
+                    if was_live && !active {
+                        let _ = self.video.after_stop().await;
+                        self.sync_video_snapshot();
+                    }
                 } else {
                     let phase = if reconnecting || state.contains("reconnect") {
                         StreamPhase::Unknown
@@ -1486,6 +1587,7 @@ impl StudioController {
                 }
             }
             ObsEventKind::CurrentScene { scene } => {
+                self.video.on_current_scene_changed(&scene);
                 self.mutate_snapshot(|snapshot| snapshot.obs.scene = Some(scene));
             }
             ObsEventKind::InputChanged {
@@ -1526,6 +1628,7 @@ impl StudioController {
             }
             ObsEventKind::ExitStarted | ObsEventKind::Disconnected => {
                 self.connection_epoch.fetch_add(1, Ordering::AcqRel);
+                self.video.on_disconnected();
                 self.publish_obs(
                     ObsConnectionPhase::Reconnecting,
                     Some("OBS との接続が切れました。再接続しています。".into()),
@@ -1650,12 +1753,178 @@ impl StudioController {
         self.reconnect_running.store(false, Ordering::Release);
     }
 
+    pub fn can_disable_studio(&self) -> Result<(), StudioError> {
+        self.video.can_disable_studio()
+    }
+
+    pub async fn video_accept_terms(
+        self: &Arc<Self>,
+        consent_version: &str,
+    ) -> Result<StudioSnapshot, StudioError> {
+        self.ensure_enabled()?;
+        let result = self.video.accept_terms(consent_version).await;
+        self.sync_video_snapshot();
+        result.map(|_| self.snapshot_sync())
+    }
+
+    pub async fn video_set_enabled(
+        self: &Arc<Self>,
+        enabled: bool,
+    ) -> Result<StudioSnapshot, StudioError> {
+        self.ensure_enabled()?;
+        let live = self.stream_operator_locked();
+        let result = self.video.set_enabled(enabled, live).await;
+        self.sync_video_snapshot();
+        result.map(|_| self.snapshot_sync())
+    }
+
+    pub async fn video_list_base_scenes(self: &Arc<Self>) -> Result<Vec<SceneOption>, StudioError> {
+        self.ensure_enabled()?;
+        let result = self.video.list_base_scenes().await;
+        self.sync_video_snapshot();
+        result
+    }
+
+    pub async fn video_set_purpose(
+        self: &Arc<Self>,
+        purpose: crate::config::VideoPurpose,
+        base_scene_selection_id: &str,
+    ) -> Result<StudioSnapshot, StudioError> {
+        self.ensure_enabled()?;
+        let result = self
+            .video
+            .set_purpose(
+                purpose,
+                base_scene_selection_id,
+                self.stream_operator_locked(),
+            )
+            .await;
+        self.sync_video_snapshot();
+        result.map(|_| self.snapshot_sync())
+    }
+
+    pub async fn video_list_targets(
+        self: &Arc<Self>,
+        role: crate::config::VideoSourceRole,
+    ) -> Result<Vec<CaptureTargetOption>, StudioError> {
+        self.ensure_enabled()?;
+        let result = self
+            .video
+            .list_targets(role, self.stream_operator_locked())
+            .await;
+        self.sync_video_snapshot();
+        result
+    }
+
+    pub async fn video_select_target(
+        self: &Arc<Self>,
+        role: crate::config::VideoSourceRole,
+        selection_id: &str,
+    ) -> Result<StudioSnapshot, StudioError> {
+        self.ensure_enabled()?;
+        let result = self
+            .video
+            .select_target(role, selection_id, self.stream_operator_locked())
+            .await;
+        self.sync_video_snapshot();
+        result.map(|_| self.snapshot_sync())
+    }
+
+    pub async fn video_confirm_obs_target(self: &Arc<Self>) -> Result<StudioSnapshot, StudioError> {
+        self.ensure_enabled()?;
+        let result = self
+            .video
+            .confirm_obs_configured_target(
+                crate::config::VideoSourceRole::Primary,
+                self.stream_operator_locked(),
+            )
+            .await;
+        self.sync_video_snapshot();
+        result.map(|_| self.snapshot_sync())
+    }
+
+    pub async fn video_clear_role(
+        self: &Arc<Self>,
+        role: crate::config::VideoSourceRole,
+    ) -> Result<StudioSnapshot, StudioError> {
+        self.ensure_enabled()?;
+        let result = self
+            .video
+            .clear_role(role, self.stream_operator_locked())
+            .await;
+        self.sync_video_snapshot();
+        result.map(|_| self.snapshot_sync())
+    }
+
+    pub fn video_set_overlay_preset(
+        self: &Arc<Self>,
+        preset: crate::config::CameraOverlayPreset,
+    ) -> Result<StudioSnapshot, StudioError> {
+        self.ensure_enabled()?;
+        let result = self
+            .video
+            .set_overlay_preset(preset, self.stream_operator_locked());
+        self.sync_video_snapshot();
+        result.map(|_| self.snapshot_sync())
+    }
+
+    pub async fn video_prepare(
+        self: &Arc<Self>,
+        migration_accepted: bool,
+    ) -> Result<VideoPrepareResult, StudioError> {
+        self.ensure_enabled()?;
+        let result = self
+            .video
+            .prepare(self.stream_operator_locked(), migration_accepted)
+            .await;
+        self.sync_video_snapshot();
+        result
+    }
+
+    pub async fn video_preview(self: &Arc<Self>) -> Result<PreviewFrame, StudioError> {
+        self.ensure_enabled()?;
+        let result = self.video.preview(self.stream_operator_locked()).await;
+        self.sync_video_snapshot();
+        result
+    }
+
+    pub async fn video_set_microphone_muted(
+        self: &Arc<Self>,
+        muted: bool,
+    ) -> Result<StudioSnapshot, StudioError> {
+        self.ensure_enabled()?;
+        let result = self
+            .video
+            .set_microphone_muted(muted, self.stream_operator_locked())
+            .await;
+        self.sync_video_snapshot();
+        result.map(|_| self.snapshot_sync())
+    }
+
+    fn stream_operator_locked(&self) -> bool {
+        matches!(
+            self.snapshot_sync().stream.phase,
+            StreamPhase::Starting
+                | StreamPhase::Live
+                | StreamPhase::Stopping
+                | StreamPhase::Unknown
+        )
+    }
+
+    fn sync_video_snapshot(&self) {
+        if self.studio_config().enabled {
+            self.mutate_snapshot(|_| {});
+        }
+    }
+
     fn mutate_snapshot(&self, update: impl FnOnce(&mut StudioSnapshot)) {
         let config = self.studio_config();
         if !config.enabled {
             return;
         }
+        let video = self.video.snapshot();
         let mut state = self.state.lock();
+        state.snapshot.video = video;
         update(&mut state.snapshot);
         state.revision = state.revision.saturating_add(1);
         state.snapshot.revision = state.revision;
@@ -1717,7 +1986,10 @@ impl StudioController {
 
     fn refresh_config_snapshot(&self) {
         let config = self.studio_config();
+        self.video.sync_config();
+        let video = self.video.snapshot();
         let mut state = self.state.lock();
+        state.snapshot.video = video;
         state.snapshot.config = config;
         state.snapshot.enabled = state.snapshot.config.enabled;
     }
@@ -1728,6 +2000,14 @@ impl StudioController {
         } else {
             Err(StudioError::Disabled)
         }
+    }
+
+    fn ensure_image_configuration_unlocked(&self) -> Result<(), StudioError> {
+        let video = self.studio_config().video;
+        if video.enabled && self.stream_operator_locked() {
+            return Err(StudioError::Video("IMAGE_COMPOSITION_LOCKED"));
+        }
+        Ok(())
     }
 
     fn rollback_disabled_studio(&self) {
@@ -1906,6 +2186,7 @@ mod tests {
             id: "slot-1".into(),
             label: "メイン".into(),
             source_name: "NicoFlow Image - Main".into(),
+            source_uuid: None,
             scene_name: "NicoFlow".into(),
             mode: ImageSlotMode::Managed,
             fit: ImageFit::Contain,
@@ -1915,6 +2196,42 @@ mod tests {
         }];
         let path = images.root().join("config.json");
         Arc::new(ArcSwap::from_pointee(config_with_path(config, path)))
+    }
+
+    #[tokio::test]
+    async fn image_configuration_is_editable_while_video_is_idle() {
+        let (controller, _mock, images) = harness().await;
+        let mut config = (*controller.config.load_full()).clone();
+        config.studio.video.enabled = true;
+        controller.config.store(Arc::new(config));
+        controller.refresh_config();
+
+        let snapshot = controller
+            .create_managed_slot("追加".into(), ImageFit::Contain)
+            .await
+            .expect("create slot while stream is idle");
+
+        assert_eq!(snapshot.config.image_slots.len(), 2);
+        let _ = std::fs::remove_dir_all(images.root());
+    }
+
+    #[tokio::test]
+    async fn image_configuration_change_is_rejected_while_stream_is_live() {
+        let (controller, _mock, images) = harness().await;
+        let mut config = (*controller.config.load_full()).clone();
+        config.studio.video.enabled = true;
+        controller.config.store(Arc::new(config));
+        controller.refresh_config();
+        controller.publish_stream(StreamPhase::Live, None);
+
+        let error = controller
+            .create_managed_slot("追加".into(), ImageFit::Contain)
+            .await
+            .expect_err("live stream must reject image slot creation");
+
+        assert_eq!(error.code(), "IMAGE_COMPOSITION_LOCKED");
+        assert_eq!(controller.studio_config().image_slots.len(), 1);
+        let _ = std::fs::remove_dir_all(images.root());
     }
 
     fn config_with_path(config: Config, _path: PathBuf) -> Config {

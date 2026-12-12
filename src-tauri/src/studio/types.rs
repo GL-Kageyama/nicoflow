@@ -2,7 +2,10 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{ImageFit, ImageSlotConfig, StudioConfig};
+use crate::config::{
+    CameraOverlayPreset, ImageFit, ImageSlotConfig, ObsManagedSourceRef, ObsSceneRef, StudioConfig,
+    VideoPurpose,
+};
 
 pub type SlotId = String;
 pub type AssetId = String;
@@ -16,20 +19,180 @@ pub struct StudioSnapshot {
     pub obs: ObsConnectionSnapshot,
     pub stream: StreamSnapshot,
     pub image: ImageSnapshot,
+    pub video: VideoSnapshot,
     pub config: StudioConfig,
 }
 
 impl StudioSnapshot {
     pub fn disabled(config: StudioConfig) -> Self {
+        let video = if config.enabled {
+            VideoSnapshot::from_config(&config.video)
+        } else {
+            VideoSnapshot::default()
+        };
         Self {
             revision: 0,
             enabled: false,
             obs: ObsConnectionSnapshot::default(),
             stream: StreamSnapshot::default(),
             image: ImageSnapshot::default(),
+            video,
             config,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct VideoSnapshot {
+    pub phase: VideoPhase,
+    pub capabilities: VideoCapabilitySnapshot,
+    pub purpose: Option<VideoPurpose>,
+    pub selection: VideoSelectionSnapshot,
+    pub selection_revision: u64,
+    pub previewed_revision: Option<u64>,
+    pub disable_requested: bool,
+    pub composition: VideoCompositionSnapshot,
+    pub operation: VideoOperationSnapshot,
+    pub microphone_muted: Option<bool>,
+    pub preview: VideoPreviewStatus,
+    pub message: Option<String>,
+}
+
+impl Default for VideoSnapshot {
+    fn default() -> Self {
+        Self {
+            phase: VideoPhase::Disabled,
+            capabilities: VideoCapabilitySnapshot::default(),
+            purpose: None,
+            selection: VideoSelectionSnapshot::default(),
+            selection_revision: 0,
+            previewed_revision: None,
+            disable_requested: false,
+            composition: VideoCompositionSnapshot::default(),
+            operation: VideoOperationSnapshot::default(),
+            microphone_muted: None,
+            preview: VideoPreviewStatus::default(),
+            message: None,
+        }
+    }
+}
+
+impl VideoSnapshot {
+    pub fn from_config(config: &crate::config::VideoConfig) -> Self {
+        let phase = if config.enabled {
+            VideoPhase::Unsupported
+        } else {
+            VideoPhase::Disabled
+        };
+        Self {
+            phase,
+            capabilities: VideoCapabilitySnapshot {
+                supported: false,
+                reason_code: config.enabled.then(|| "VIDEO_BACKEND_NOT_READY".into()),
+                purpose: config.purpose,
+                checked_connection_epoch: None,
+            },
+            purpose: config.purpose,
+            selection: VideoSelectionSnapshot {
+                base_scene: config.base_scene.clone(),
+                primary: config.primary.clone(),
+                camera_overlay: config.camera_overlay.clone(),
+                microphone: config.microphone.clone(),
+                camera_overlay_preset: config.camera_overlay_preset,
+            },
+            selection_revision: if config.enabled { 1 } else { 0 },
+            previewed_revision: None,
+            disable_requested: config.disable_requested,
+            composition: VideoCompositionSnapshot::default(),
+            operation: VideoOperationSnapshot::default(),
+            microphone_muted: None,
+            preview: VideoPreviewStatus::default(),
+            message: config
+                .enabled
+                .then(|| "動画機能のOBS接続確認はまだ完了していません。".into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoPhase {
+    #[default]
+    Disabled,
+    Unsupported,
+    NeedsConsent,
+    NeedsSelection,
+    Ready,
+    NeedsPreview,
+    Preparing,
+    Prepared,
+    Disabling,
+    NeedsAttention,
+    Failed,
+    Uncertain,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoCapabilitySnapshot {
+    pub supported: bool,
+    pub reason_code: Option<String>,
+    pub purpose: Option<VideoPurpose>,
+    pub checked_connection_epoch: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoSelectionSnapshot {
+    pub base_scene: Option<ObsSceneRef>,
+    pub primary: Option<ObsManagedSourceRef>,
+    pub camera_overlay: Option<ObsManagedSourceRef>,
+    pub microphone: Option<ObsManagedSourceRef>,
+    pub camera_overlay_preset: CameraOverlayPreset,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VideoCompositionSnapshot {
+    pub prepared: bool,
+    pub base_scene: Option<ObsSceneRef>,
+    pub wrapper_scene: Option<ObsSceneRef>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VideoOperationSnapshot {
+    #[default]
+    Idle,
+    Probing,
+    Applying,
+    AutoPreviewing,
+    Applied,
+    RestoringV2,
+    Failed {
+        code: String,
+        previous_preserved: bool,
+    },
+    Uncertain {
+        code: String,
+    },
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum VideoPreviewStatus {
+    #[default]
+    NotRequested,
+    Fresh {
+        revision: u64,
+    },
+    Stale {
+        revision: u64,
+    },
+    Failed {
+        code: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -339,6 +502,7 @@ impl From<ImageSlotConfig> for SlotConfigSnapshot {
             id: slot.id,
             label: slot.label,
             source_name: slot.source_name,
+            source_uuid: slot.source_uuid,
             scene_name: slot.scene_name,
             fit: slot.fit,
         }
@@ -351,6 +515,7 @@ pub struct SlotConfigSnapshot {
     pub id: SlotId,
     pub label: String,
     pub source_name: String,
+    pub source_uuid: Option<String>,
     pub scene_name: String,
     pub fit: ImageFit,
 }
