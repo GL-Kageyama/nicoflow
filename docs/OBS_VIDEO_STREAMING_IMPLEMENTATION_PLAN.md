@@ -387,7 +387,7 @@ No-Go の場合、v3 全体を実装開始せず、成立した目的だけに�
 - [ ] 元 scene への復帰と利用者変更時の非復帰が Pass する。
 - [x] 配信中の映像構成ボタンが無効で、画像差し替えと停止は動作する。
 - [ ] 配信中の video disable 要求が scene を変えず、停止後に v2 構成へ戻る。
-- [ ] preview revision が古い状態で開始できない。
+- [x] preview revision が古い状態で開始できない。
 - [x] macOS / OBS 33 / window + mic で prepare、開始、30分超、mute、停止、元scene復帰が Pass する。
 
 ## 8. Phase 4: 障害、実機、受け入れ
@@ -398,11 +398,13 @@ No-Go の場合、v3 全体を実装開始せず、成立した目的だけに�
 - [ ] OBS 再起動、input UUID 消失、scene item 削除を注入する。
 - [x] camera source 消失、source kind 不一致を fake transport へ注入し、`NeedsAttention`と開始不可を確認する。display / window 消失、game capture 失敗の実機注入は未実施。
 - [x] `CAPTURE_PERMISSION_REQUIRED`を fake transport へ注入し、`NeedsAttention`と開始不可を確認する。実OS権限ダイアログの拒否操作と OBS dialog 疑いの追加実機注入は未実施。
-- [ ] settings 書込失敗、読み戻し不一致、rollback 失敗を注入する。
+- [x] 2段階のfake OBS groupを注入し、nested group内の移設対象とwrapper循環を再帰検出する。拒否時のOBS変更0件と開始不可を確認した。実OBSのgroup応答は未実施。
+- [x] settings 書込失敗、読み戻し不一致、rollback 失敗をfake transportで注入し、未採用、旧設定復元、`PREPARE_ROLLBACK_FAILED / Uncertain`を確認する。
+- [x] preview取得後のrollback失敗をfake transportで注入し、`PREPARE_ROLLBACK_FAILED / Uncertain`、apply/composition journal保持、開始不可を確認した。settings書込失敗と読み戻し不一致は未実施。
 - [ ] scene 移設後の config save 失敗、画像 `sceneName` 復元失敗を注入する。
-- [ ] prepare の preview capture 失敗と古い preview revision を注入する。
+- [x] prepareのpreview capture失敗をfake transportへ注入し、wrapper rollback、`VIDEO_PREVIEW_FAILED / NeedsPreview`、開始不可、復旧後の再prepareを確認した。古いpreview revisionでもscene切替前に`PREVIEW_REQUIRED`で開始不可となることを確認した。
 - [ ] journal 書込失敗、disk full、config save 失敗を注入する。
-- [ ] staged input の取消・失効・プロセス終了残存を注入する。
+- [x] 未採用staged inputの5分失効時cleanupとjournal reconcileをfake transportで注入し、UUID一致削除とjournal空化を確認した。削除失敗時はentryを保持して次回再試行し、設定へ採用済みのUUIDはadopted記録に依存せず保持できることも確認した。実プロセス終了後の残存入力は未試験。
 - [ ] 配信中 scene 変更、外部 stream 開始、外部 stream 停止を注入する。
 - [ ] 配信中の video disable 要求と停止後の v2 構成復帰失敗を注入する。
 - [ ] 各障害で `OBS を表示` が残り、成功を捏造しないことを確認する。
@@ -458,7 +460,7 @@ NicoFlow通常終了では所有OBSだけが終了し、同じ隔離設定での
   再接続0、停止時`streamActive=false`を確認する。
 - [x] 重複入力を mute し、管理マイクだけが非 mute であることを確認する。
 - [ ] 独立した視聴者側録画で A/V 同期と実音声を確認する。
-- [ ] 配信中の scene 変更で自動復帰しない。
+- [x] state testで利用者scene変更時にOBSを書き戻さず`NeedsAttention`とし、停止後cleanupでも利用者sceneを維持する。実配信中の手動変更は未実施。
 - [x] 停止後の元 scene 復帰を確認する。
 - [x] stream key、password、token、window 名、device 名、path が漏れない。
 

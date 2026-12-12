@@ -1249,11 +1249,11 @@ impl VideoController {
             Ok(preview) => preview,
             Err(error) => {
                 let rollback = self.rollback_prepare(&apply, &composition, &wrapper).await;
-                let _ = self.journal.clear_apply();
-                let _ = self.journal.clear_composition();
                 if rollback.is_err() {
                     return Err(StudioError::Video("PREPARE_ROLLBACK_FAILED"));
                 }
+                let _ = self.journal.clear_apply();
+                let _ = self.journal.clear_composition();
                 return Err(error);
             }
         };
@@ -1265,11 +1265,11 @@ impl VideoController {
             }
         }) {
             let rollback = self.rollback_prepare(&apply, &composition, &wrapper).await;
-            let _ = self.journal.clear_apply();
-            let _ = self.journal.clear_composition();
             if rollback.is_err() {
                 return Err(StudioError::Video("PREPARE_ROLLBACK_FAILED"));
             }
+            let _ = self.journal.clear_apply();
+            let _ = self.journal.clear_composition();
             return Err(error);
         }
         self.journal.clear_apply()?;
@@ -1685,19 +1685,30 @@ impl VideoController {
                 return Err(StudioError::Video("BASE_SCENE_CYCLE"));
             }
             if item.is_group {
-                let group_items = self.transport.video_group_items(&item.source_name).await?;
-                for group_item in group_items {
-                    if group_item.source_uuid == wrapper.uuid
-                        || (!visited.contains(&group_item.source_uuid)
-                            && matches_scene_source(&group_item))
-                    {
-                        if group_item.source_uuid == wrapper.uuid {
-                            return Err(StudioError::Video("BASE_SCENE_CYCLE"));
-                        }
-                        Box::pin(self.walk_scene_graph(&group_item.source_uuid, wrapper, visited))
-                            .await?;
-                    }
-                }
+                Box::pin(self.walk_group_graph(&item.source_name, wrapper, visited)).await?;
+            } else if matches_scene_source(&item) {
+                Box::pin(self.walk_scene_graph(&item.source_uuid, wrapper, visited)).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn walk_group_graph(
+        &self,
+        group_name: &str,
+        wrapper: &ObsSceneRef,
+        visited: &mut HashSet<String>,
+    ) -> Result<(), StudioError> {
+        let key = format!("group:{group_name}");
+        if !visited.insert(key) {
+            return Ok(());
+        }
+        for item in self.transport.video_group_items(group_name).await? {
+            if item.source_uuid == wrapper.uuid {
+                return Err(StudioError::Video("BASE_SCENE_CYCLE"));
+            }
+            if item.is_group {
+                Box::pin(self.walk_group_graph(&item.source_name, wrapper, visited)).await?;
             } else if matches_scene_source(&item) {
                 Box::pin(self.walk_scene_graph(&item.source_uuid, wrapper, visited)).await?;
             }
@@ -1773,18 +1784,52 @@ impl VideoController {
                 return Ok(true);
             }
             if item.is_group {
-                for group_item in self.transport.video_group_items(&item.source_name).await? {
-                    if group_item.source_uuid == source_uuid
-                        || (matches_scene_source(&group_item)
-                            && Box::pin(self.scene_contains_nested_source(
-                                &group_item.source_uuid,
-                                source_uuid,
-                                visited,
-                            ))
-                            .await?)
-                    {
-                        return Ok(true);
-                    }
+                if Box::pin(self.group_contains_nested_source(
+                    &item.source_name,
+                    source_uuid,
+                    visited,
+                ))
+                .await?
+                {
+                    return Ok(true);
+                }
+            } else if matches_scene_source(&item)
+                && Box::pin(self.scene_contains_nested_source(
+                    &item.source_uuid,
+                    source_uuid,
+                    visited,
+                ))
+                .await?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn group_contains_nested_source(
+        &self,
+        group_name: &str,
+        source_uuid: &str,
+        visited: &mut HashSet<String>,
+    ) -> Result<bool, StudioError> {
+        let key = format!("group:{group_name}");
+        if !visited.insert(key) {
+            return Ok(false);
+        }
+        for item in self.transport.video_group_items(group_name).await? {
+            if item.source_uuid == source_uuid {
+                return Ok(true);
+            }
+            if item.is_group {
+                if Box::pin(self.group_contains_nested_source(
+                    &item.source_name,
+                    source_uuid,
+                    visited,
+                ))
+                .await?
+                {
+                    return Ok(true);
                 }
             } else if matches_scene_source(&item)
                 && Box::pin(self.scene_contains_nested_source(
@@ -2277,6 +2322,19 @@ impl VideoController {
             {
                 return Ok(staged);
             }
+            if !staged.adopted
+                && self
+                    .transport
+                    .video_input(&staged.input_uuid)
+                    .await?
+                    .is_some()
+            {
+                self.transport
+                    .video_remove_input(&staged.input_uuid)
+                    .await?;
+            }
+            self.catalogs.lock().staged.remove(role_key);
+            self.save_selection_journal(false)?;
         }
         let staging = {
             let existing = self.catalogs.lock().staging_scene.clone();
@@ -2388,22 +2446,23 @@ impl VideoController {
         .flatten()
         .map(|source| source.uuid.as_str())
         .collect::<HashSet<_>>();
+        let mut remaining = Vec::new();
         for entry in intent.entries {
-            if (!entry.adopted || !configured_uuids.contains(entry.input_uuid.as_str()))
-                && self
-                    .transport
-                    .video_input(&entry.input_uuid)
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some()
-            {
-                let _ = self.transport.video_remove_input(&entry.input_uuid).await;
+            if entry.adopted || configured_uuids.contains(entry.input_uuid.as_str()) {
+                continue;
+            }
+            let cleanup = match self.transport.video_input(&entry.input_uuid).await {
+                Ok(Some(_)) => self.transport.video_remove_input(&entry.input_uuid).await,
+                Ok(None) => Ok(()),
+                Err(error) => Err(error),
+            };
+            if cleanup.is_err() {
+                remaining.push(entry);
             }
         }
         let _ = self
             .journal
-            .save_selection(&VideoSelectionIntent::default());
+            .save_selection(&VideoSelectionIntent { entries: remaining });
     }
 
     fn update_video_config(
@@ -2921,6 +2980,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&harness.root);
     }
 
+    fn test_group_item(item_id: i64, source_uuid: &str, source_name: &str) -> VideoSceneItem {
+        VideoSceneItem {
+            item_id,
+            index: item_id,
+            source_uuid: source_uuid.into(),
+            source_name: source_name.into(),
+            source_type: "group".into(),
+            input_kind: None,
+            enabled: true,
+            is_group: true,
+        }
+    }
+
+    fn test_nested_scene_item(
+        item_id: i64,
+        source_uuid: &str,
+        source_name: &str,
+    ) -> VideoSceneItem {
+        VideoSceneItem {
+            item_id,
+            index: item_id,
+            source_uuid: source_uuid.into(),
+            source_name: source_name.into(),
+            source_type: "OBS_SOURCE_TYPE_SCENE".into(),
+            input_kind: Some("scene".into()),
+            enabled: true,
+            is_group: false,
+        }
+    }
+
     #[test]
     fn macos_screen_capability_supports_obs_configured_targets() {
         let capabilities = VideoCapabilities {
@@ -3009,6 +3098,120 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn target_settings_write_failure_keeps_selection_uncommitted() {
+        let harness = connected_harness(VideoPurpose::Camera).await;
+        let adapter =
+            input_kind_for(VideoPurpose::Camera, VideoSourceRole::Primary).expect("adapter");
+        let property = adapter.target_property.expect("target property");
+        let staged = harness
+            .controller
+            .ensure_staged(VideoSourceRole::Primary, VideoPurpose::Camera, adapter)
+            .await
+            .expect("staging");
+        harness
+            .transport
+            .set_targets(
+                &staged.input_uuid,
+                property,
+                vec![CaptureTargetItem {
+                    label: "Camera".into(),
+                    value: json!("new-device"),
+                    enabled: true,
+                }],
+            )
+            .await;
+        let options = harness
+            .controller
+            .list_targets(VideoSourceRole::Primary, false)
+            .await
+            .expect("target catalog");
+        harness
+            .transport
+            .set_input_settings_error(Some("OBS_DISCONNECTED"))
+            .await;
+
+        let error = harness
+            .controller
+            .select_target(VideoSourceRole::Primary, &options[0].selection_id, false)
+            .await
+            .expect_err("settings write failure");
+        assert_eq!(error.code(), "OBS_DISCONNECTED");
+        assert_eq!(
+            harness
+                .controller
+                .snapshot()
+                .selection
+                .primary
+                .as_ref()
+                .map(|source| source.uuid.as_str()),
+            Some(PRIMARY_UUID)
+        );
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn target_settings_readback_mismatch_restores_previous_value() {
+        let harness = connected_harness(VideoPurpose::Camera).await;
+        let adapter =
+            input_kind_for(VideoPurpose::Camera, VideoSourceRole::Primary).expect("adapter");
+        let property = adapter.target_property.expect("target property");
+        let staged = harness
+            .controller
+            .ensure_staged(VideoSourceRole::Primary, VideoPurpose::Camera, adapter)
+            .await
+            .expect("staging");
+        harness
+            .transport
+            .set_targets(
+                &staged.input_uuid,
+                property,
+                vec![CaptureTargetItem {
+                    label: "Camera".into(),
+                    value: json!("new-device"),
+                    enabled: true,
+                }],
+            )
+            .await;
+        let options = harness
+            .controller
+            .list_targets(VideoSourceRole::Primary, false)
+            .await
+            .expect("target catalog");
+        let previous = harness
+            .transport
+            .video_input_settings(&staged.input_uuid)
+            .await
+            .expect("previous settings");
+        harness.transport.ignore_next_input_settings_writes(1).await;
+
+        let error = harness
+            .controller
+            .select_target(VideoSourceRole::Primary, &options[0].selection_id, false)
+            .await
+            .expect_err("settings readback mismatch");
+        assert_eq!(error.code(), "SOURCE_SETTINGS_UNVERIFIED");
+        assert_eq!(
+            harness
+                .transport
+                .video_input_settings(&staged.input_uuid)
+                .await
+                .expect("restored settings"),
+            previous
+        );
+        assert_eq!(
+            harness
+                .controller
+                .snapshot()
+                .selection
+                .primary
+                .as_ref()
+                .map(|source| source.uuid.as_str()),
+            Some(PRIMARY_UUID)
+        );
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
     async fn macos_screen_prepare_uses_source_confirmed_in_obs_ui() {
         if !cfg!(target_os = "macos") {
             return;
@@ -3050,6 +3253,74 @@ mod tests {
         assert_eq!(original.uuid, "scene-user");
 
         harness.controller.cancel_start().await;
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn stale_preview_revision_blocks_start_before_scene_switch() {
+        let harness = connected_harness(VideoPurpose::Camera).await;
+        harness
+            .controller
+            .prepare(false, false)
+            .await
+            .expect("prepare video");
+        {
+            let mut state = harness.controller.state.lock();
+            state.snapshot.selection_revision = 2;
+            state.snapshot.previewed_revision = Some(1);
+        }
+        let original_scene = harness.transport.current_scene().await;
+
+        let error = harness
+            .controller
+            .before_start()
+            .await
+            .expect_err("stale preview revision");
+        assert_eq!(error.code(), "PREVIEW_REQUIRED");
+        assert_eq!(harness.transport.current_scene().await, original_scene);
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn user_scene_change_is_not_automatically_restored_on_stop() {
+        let harness = connected_harness(VideoPurpose::Camera).await;
+        harness
+            .controller
+            .prepare(false, false)
+            .await
+            .expect("prepare video");
+        harness
+            .controller
+            .before_start()
+            .await
+            .expect("start preflight")
+            .expect("original scene");
+
+        harness
+            .transport
+            .video_set_current_scene(BASE_SCENE_UUID)
+            .await
+            .expect("simulate user scene change");
+        harness.controller.on_current_scene_changed("User Scene");
+
+        let snapshot = harness.controller.snapshot();
+        assert_eq!(snapshot.phase, VideoPhase::NeedsAttention);
+        assert_eq!(
+            snapshot.message.as_deref(),
+            Some("OBS で配信シーンが変更されました。自動では戻しません。")
+        );
+        assert_eq!(
+            harness.transport.current_scene().await,
+            BASE_SCENE_UUID,
+            "scene change notification must not mutate OBS"
+        );
+
+        harness.controller.after_stop().await.expect("stop cleanup");
+        assert_eq!(
+            harness.transport.current_scene().await,
+            BASE_SCENE_UUID,
+            "stop cleanup must preserve the user's scene"
+        );
         cleanup(&harness);
     }
 
@@ -3225,6 +3496,95 @@ mod tests {
         assert_eq!(snapshot.phase, VideoPhase::NeedsAttention);
         assert_eq!(snapshot.previewed_revision, None);
 
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn preview_capture_failure_rolls_back_wrapper_and_blocks_start() {
+        let harness = connected_harness(VideoPurpose::Camera).await;
+        harness
+            .transport
+            .set_screenshot_error(Some("VIDEO_PREVIEW_FAILED"))
+            .await;
+
+        let error = harness
+            .controller
+            .prepare(false, false)
+            .await
+            .expect_err("preview capture failure");
+        assert_eq!(error.code(), "VIDEO_PREVIEW_FAILED");
+        let snapshot = harness.controller.snapshot();
+        assert_eq!(snapshot.phase, VideoPhase::NeedsPreview);
+        assert_eq!(snapshot.previewed_revision, None);
+        assert!(harness.config.load().studio.video.wrapper_scene.is_none());
+        assert!(harness
+            .transport
+            .video_list_scenes()
+            .await
+            .expect("scenes")
+            .iter()
+            .all(|scene| !scene.name.starts_with("NicoFlow Studio - ")));
+        let start_error = harness
+            .controller
+            .before_start()
+            .await
+            .expect_err("preview failure must block start");
+        assert_eq!(start_error.code(), "VIDEO_NOT_PREPARED");
+
+        harness.transport.set_screenshot_error(None).await;
+        harness
+            .controller
+            .prepare(false, false)
+            .await
+            .expect("prepare after preview recovery");
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn preview_rollback_failure_preserves_journals_for_recovery() {
+        let harness = connected_harness(VideoPurpose::Camera).await;
+        harness
+            .transport
+            .set_screenshot_error(Some("VIDEO_PREVIEW_FAILED"))
+            .await;
+        harness
+            .transport
+            .set_remove_scene_error(Some("OBS_DISCONNECTED"))
+            .await;
+
+        let error = harness
+            .controller
+            .prepare(false, false)
+            .await
+            .expect_err("preview rollback failure");
+        assert_eq!(error.code(), "PREPARE_ROLLBACK_FAILED");
+        let snapshot = harness.controller.snapshot();
+        assert_eq!(snapshot.phase, VideoPhase::Uncertain);
+        assert!(harness
+            .controller
+            .journal
+            .load_apply()
+            .expect("apply journal")
+            .is_some());
+        assert!(harness
+            .controller
+            .journal
+            .load_composition()
+            .expect("composition journal")
+            .is_some());
+        assert!(harness
+            .transport
+            .video_list_scenes()
+            .await
+            .expect("scenes")
+            .iter()
+            .any(|scene| scene.name.starts_with("NicoFlow Studio - ")));
+        let start_error = harness
+            .controller
+            .before_start()
+            .await
+            .expect_err("uncertain rollback must block start");
+        assert_eq!(start_error.code(), "VIDEO_NOT_PREPARED");
         cleanup(&harness);
     }
 
@@ -3419,11 +3779,132 @@ mod tests {
             .expect("replacement staging");
         assert_ne!(first.input_uuid, replacement.input_uuid);
         assert!(
+            !harness.transport.input_exists(&first.input_uuid).await,
+            "expired unadopted input must be removed"
+        );
+        assert!(
             harness
                 .transport
                 .input_exists(&replacement.input_uuid)
                 .await
         );
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn selection_journal_reconcile_removes_unadopted_staged_input() {
+        let harness = video_harness(test_video_config(VideoPurpose::Camera)).await;
+        let adapter =
+            input_kind_for(VideoPurpose::Camera, VideoSourceRole::Primary).expect("adapter");
+        let staged = harness
+            .controller
+            .ensure_staged(VideoSourceRole::Primary, VideoPurpose::Camera, adapter)
+            .await
+            .expect("staging");
+        assert!(harness.transport.input_exists(&staged.input_uuid).await);
+
+        harness.controller.reconcile_selection_journal().await;
+
+        assert!(
+            !harness.transport.input_exists(&staged.input_uuid).await,
+            "journal reconcile must remove unadopted staged input"
+        );
+        assert!(harness
+            .controller
+            .journal
+            .load_selection()
+            .expect("selection journal")
+            .entries
+            .is_empty());
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn selection_journal_reconcile_retries_failed_staged_input_cleanup() {
+        let harness = video_harness(test_video_config(VideoPurpose::Camera)).await;
+        let adapter =
+            input_kind_for(VideoPurpose::Camera, VideoSourceRole::Primary).expect("adapter");
+        let staged = harness
+            .controller
+            .ensure_staged(VideoSourceRole::Primary, VideoPurpose::Camera, adapter)
+            .await
+            .expect("staging");
+        harness
+            .transport
+            .set_remove_input_error(Some("OBS_DISCONNECTED"))
+            .await;
+
+        harness.controller.reconcile_selection_journal().await;
+
+        assert!(harness.transport.input_exists(&staged.input_uuid).await);
+        assert_eq!(
+            harness
+                .controller
+                .journal
+                .load_selection()
+                .expect("selection journal")
+                .entries
+                .len(),
+            1,
+            "failed cleanup must remain journaled for retry"
+        );
+
+        harness.transport.set_remove_input_error(None).await;
+        harness.controller.reconcile_selection_journal().await;
+
+        assert!(!harness.transport.input_exists(&staged.input_uuid).await);
+        assert!(harness
+            .controller
+            .journal
+            .load_selection()
+            .expect("selection journal")
+            .entries
+            .is_empty());
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn selection_journal_reconcile_preserves_configured_input() {
+        let harness = video_harness(test_video_config(VideoPurpose::Camera)).await;
+        let adapter =
+            input_kind_for(VideoPurpose::Camera, VideoSourceRole::Primary).expect("adapter");
+        let staged = harness
+            .controller
+            .ensure_staged(VideoSourceRole::Primary, VideoPurpose::Camera, adapter)
+            .await
+            .expect("staging");
+        let input = harness
+            .transport
+            .video_input(&staged.input_uuid)
+            .await
+            .expect("input lookup")
+            .expect("staged input");
+        harness
+            .controller
+            .update_video_config(|video| {
+                video.primary = Some(ObsManagedSourceRef {
+                    uuid: input.uuid,
+                    name: input.name,
+                    kind: VideoSourceKind::Camera,
+                    role: VideoSourceRole::Primary,
+                    ownership: SourceOwnership::Managed,
+                });
+            })
+            .expect("configure staged input");
+
+        harness.controller.reconcile_selection_journal().await;
+
+        assert!(
+            harness.transport.input_exists(&staged.input_uuid).await,
+            "configured managed input must never be cleaned up as unadopted"
+        );
+        assert!(harness
+            .controller
+            .journal
+            .load_selection()
+            .expect("selection journal")
+            .entries
+            .is_empty());
         cleanup(&harness);
     }
 
@@ -3713,6 +4194,158 @@ mod tests {
             harness.config.load().studio.image_slots[0].scene_name,
             "User Scene"
         );
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn nested_group_image_is_detected_before_any_scene_mutation() {
+        let mut config = test_video_config(VideoPurpose::Camera);
+        config.studio.image_slots = vec![ImageSlotConfig {
+            id: "slot-image".into(),
+            label: "Main".into(),
+            source_name: "NicoFlow Image".into(),
+            source_uuid: Some(IMAGE_UUID.into()),
+            scene_name: "User Scene".into(),
+            mode: ImageSlotMode::Managed,
+            fit: ImageFit::Contain,
+            manage_transform: true,
+            current_asset_id: None,
+            transform_snapshot: None,
+        }];
+        let harness = video_harness(config).await;
+        harness
+            .transport
+            .add_existing_input(IMAGE_UUID, "NicoFlow Image", "image_source", json!({}))
+            .await;
+        harness
+            .transport
+            .add_existing_scene_item(BASE_SCENE_UUID, test_group_item(21, "group-a", "Group A"))
+            .await;
+        harness
+            .transport
+            .add_existing_scene_item("Group A", test_group_item(22, "group-b", "Group B"))
+            .await;
+        harness
+            .transport
+            .add_existing_scene_item(
+                "Group B",
+                VideoSceneItem {
+                    item_id: 23,
+                    index: 0,
+                    source_uuid: IMAGE_UUID.into(),
+                    source_name: "NicoFlow Image".into(),
+                    source_type: "image_source".into(),
+                    input_kind: Some("image_source".into()),
+                    enabled: true,
+                    is_group: false,
+                },
+            )
+            .await;
+        harness
+            .controller
+            .on_connected(1, false)
+            .await
+            .expect("connect");
+
+        let error = harness
+            .controller
+            .prepare(false, false)
+            .await
+            .expect_err("nested group migration");
+        assert_eq!(error.code(), "BASE_SCENE_NESTED_CONFLICT");
+        let snapshot = harness.controller.snapshot();
+        assert_eq!(snapshot.phase, VideoPhase::NeedsAttention);
+        assert!(harness.config.load().studio.video.wrapper_scene.is_none());
+        assert_eq!(
+            harness
+                .transport
+                .video_scene_items(BASE_SCENE_UUID)
+                .await
+                .expect("base items")
+                .len(),
+            1
+        );
+        assert_eq!(
+            harness
+                .transport
+                .video_group_items("Group B")
+                .await
+                .expect("nested group items")
+                .len(),
+            1
+        );
+        let start_error = harness
+            .controller
+            .before_start()
+            .await
+            .expect_err("nested conflict must block start");
+        assert_eq!(start_error.code(), "VIDEO_NOT_PREPARED");
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn nested_group_wrapper_reference_fails_cycle_without_mutation() {
+        const WRAPPER_UUID: &str = "00000000-0000-4000-8000-000000000099";
+        let mut config = test_video_config(VideoPurpose::Camera);
+        config.studio.video.wrapper_scene = Some(ObsSceneRef {
+            uuid: WRAPPER_UUID.into(),
+            name: "NicoFlow Studio - CYCLE".into(),
+        });
+        let harness = video_harness(config).await;
+        harness
+            .transport
+            .add_existing_scene(WRAPPER_UUID, "NicoFlow Studio - CYCLE")
+            .await;
+        harness
+            .transport
+            .add_existing_scene_item(BASE_SCENE_UUID, test_group_item(31, "group-a", "Group A"))
+            .await;
+        harness
+            .transport
+            .add_existing_scene_item("Group A", test_group_item(32, "group-b", "Group B"))
+            .await;
+        harness
+            .transport
+            .add_existing_scene_item(
+                "Group B",
+                test_nested_scene_item(33, WRAPPER_UUID, "NicoFlow Studio - CYCLE"),
+            )
+            .await;
+        harness
+            .controller
+            .on_connected(1, false)
+            .await
+            .expect("connect");
+
+        let error = harness
+            .controller
+            .prepare(false, false)
+            .await
+            .expect_err("nested wrapper cycle");
+        assert_eq!(error.code(), "BASE_SCENE_CYCLE");
+        let snapshot = harness.controller.snapshot();
+        assert_eq!(snapshot.phase, VideoPhase::Failed);
+        assert!(harness
+            .transport
+            .video_scene_items(WRAPPER_UUID)
+            .await
+            .expect("wrapper items")
+            .is_empty());
+        assert_eq!(
+            harness
+                .transport
+                .video_scene_items(BASE_SCENE_UUID)
+                .await
+                .expect("base items")
+                .len(),
+            1
+        );
+        let start_error = harness
+            .controller
+            .before_start()
+            .await
+            .expect_err("cycle must block start");
+        assert_eq!(start_error.code(), "VIDEO_NOT_PREPARED");
         cleanup(&harness);
     }
 

@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Draft 1.7（実装・自動テスト・macOS camera/display/window/音声/OBS再起動/30分配信/UI preview描画Pass、視聴者側同期Blocked、Windows Deferred） |
+| 状態 | Draft 1.8（実装・自動テスト・macOS camera/display/window/音声/OBS再起動/30分配信/UI preview描画Pass、視聴者側同期Blocked、Windows Deferred） |
 | 親文書 | [第3版 OBS 動画配信 要件定義](OBS_VIDEO_STREAMING.md) |
 | 詳細設計 | [第3版 OBS 動画配信 詳細設計](OBS_VIDEO_STREAMING_DETAILED_DESIGN.md) |
 | 実装計画 | [第3版 OBS 動画配信 実装計画](OBS_VIDEO_STREAMING_IMPLEMENTATION_PLAN.md) |
@@ -715,9 +715,9 @@ scene構成と合成プレビューの基盤は成立したが、macOSでカメ�
 
 | ID | 判定 | 確認内容 |
 |---|---|---|
-| V3-AUTO-RUST-01 | Pass | `cargo fmt --all --check`、`cargo check --all-targets`、`cargo test` 231件、`cargo clippy --all-targets -- -D warnings` |
-| V3-AUTO-NODE-01 | Pass | overlay / scripts / web の Node テスト 85件 |
-| V3-AUTO-DOCS-01 | Pass | Markdown 30件の相対リンクと secret sentinel、`git diff --check` |
+| V3-AUTO-RUST-01 | Pass | `cargo fmt --all --check`、`cargo check --all-targets`、`cargo test` 247件、`cargo clippy --all-targets -- -D warnings` |
+| V3-AUTO-NODE-01 | Pass | overlay / scripts / web の Node テスト 86件 |
+| V3-AUTO-DOCS-01 | Pass | Markdown 31件の相対リンクと secret sentinel、`git diff --check` |
 | V3-BUILD-MAC-01 | Pass | `cargo tauri build --debug --bundles app` でmacOS appを生成 |
 | V3-UI-VIDEO-01 | Pass | 映像、カメラ、マイクの選択変更で関連ボタンが再評価される契約テスト。マイク追加の実機操作 |
 | V3-UI-VIDEO-PREVIEW-PAINT-01 | Pass | 更新ボタンとpreview画像のID重複を解消し、受け入れ設定の再prepare後に実JPEGが専用`img`へ表示されることを目視確認。全HTML IDの一意性、取得先、配信中も最後の確認済みpreviewが有効なことを固定する回帰テストがPass |
@@ -726,6 +726,7 @@ scene構成と合成プレビューの基盤は成立したが、macOSでカメ�
 | V3-UI-IDLE-IMAGE-ADD-01 | Pass | 配信停止中かつ映像prepare済みの状態で画像slotを追加。`IMAGE_COMPOSITION_LOCKED`にならず追加でき、直後に旧previewが失効して「プレビュー更新待ち」へ遷移。再prepare後に非黒の実デスクトップpreviewが復帰した |
 | V3-UI-KEYBOARD-01 | Pass | Tabだけで管理マイクのミュートへフォーカスし、Spaceで`false → true → false`を操作。OBS読み戻しも一致 |
 | V3-UI-NARROW-01 | Pass | 約840px幅で長い日本語ラベル、主要dropdown、button、preview枠の重なり・見切れがないことをスクリーンショットで確認 |
+| V3-UI-WIDTH-720-01 | Pass（CSS幅） | WebView相当の静的UIをCSS viewport 720×900pxで表示し、`innerWidth=720`、`max-width:760px`適用、文書幅705pxで横スクロールなしを確認。非表示要素と`sr-only`を除いた可視操作要素の重なり0件、可視ボタン23件の文字見切れ0件。Studioと全映像設定を展開して確認した。CSS幅だけの確認でありDPI倍率の代替ではない |
 | V3-UI-DPI-01 | Blocked | 最小幅720pxちょうどとDPI 100 / 125 / 150 / 200%の全組合せは、OS表示設定を変更せず未実施 |
 | V3-MAC-WINDOW-VISUAL-01 | Pass | OBS UIで「画面キャプチャ」を「ウィンドウキャプチャ」へ切り替え、NicoFlow窓の実映像を目視 |
 | V3-MAC-WINDOW-SOURCE-01 | Pass | OBS UIで確定した対象をmanaged sourceとして採用し、設定にUUID、kind、role、ownershipを保存 |
@@ -739,6 +740,11 @@ scene構成と合成プレビューの基盤は成立したが、macOSでカメ�
 | V3-LIVE-PREVIEW-VISIBLE-01 | Pass | `2026-12-12T20:10:35+0900`頃にカメラ経路の限定公開配信を開始し、NicoFlowが`配信中`へ遷移した後も、映像プレビューに最後に確認したカメラ実映像が残り、無地の黒枠へ戻らないことを目視確認した。更新ボタンと画像要素のID分離後、配信中の実フレームで再確認した |
 | V3-LIVE-PREVIEW-BLACK-REJECT-01 | Pass | 管理対象の映像を一時的に非表示にして全面黒のJPEGを注入すると、`VIDEO_PREVIEW_BLACK`、`OBS の確認が必要`へ遷移し、配信開始を無効化した。映像を戻してプレビュー更新すると非黒frameと開始可能状態が復旧した。修正版実機で再prepare、非黒プレビュー、限定公開配信中のプレビュー保持、停止、`00:00:00`、元scene復帰を確認 |
 | V3-VIDEO-FAILURE-STATE-01 | Pass（automated） | fake transportで管理対象source消失、source kind不一致、`CAPTURE_PERMISSION_REQUIRED`を注入し、いずれも`NeedsAttention`、開始不可、非秘密の復旧メッセージになることを確認。UI契約テストで失敗状態でも`OBS を表示`が有効かつ配信開始不可となることを確認。実OS権限ダイアログの拒否操作は未実施 |
+| V3-GROUP-NESTED-AUTOMATED-01 | Pass（automated） | fake transportで2段階のOBS groupを作成。group内の画像を検出して`BASE_SCENE_NESTED_CONFLICT / NeedsAttention`、wrapper未作成、base/group不変、開始不可を確認。さらにnested groupからwrapper sceneを参照する構成を`BASE_SCENE_CYCLE / Failed`として拒否し、wrapper/base不変、開始不可を確認。実OBSのgroup応答は未確認のためP0-GROUP-01 / P0-CYCLE-01のNot Runは維持 |
+| V3-SCENE-CHANGE-AUTOMATED-01 | Pass（automated） | start preflight後に利用者がbase sceneへ変更したイベントを注入し、NicoFlowがsceneを書き戻さず`NeedsAttention`と「自動では戻しません」を表示することを確認。停止後cleanupでも利用者sceneを維持した。実配信中の手動変更試験は未実施 |
+| V3-STAGE-CLEANUP-AUTOMATED-01 | Pass（automated） | 未採用staged inputを5分失効相当にし、次回stagingで旧UUIDが削除されることを確認。selection journal reconcileでも未採用入力だけが削除され、設定へ採用済みのUUIDはjournalのadopted記録に依存せず保持されることを確認した。削除API失敗時はUUIDをjournalへ残し、次回reconcileで再試行して削除できることも確認。実プロセス終了後のOBS残存入力試験は未実施 |
+| V3-PREVIEW-ROLLBACK-AUTOMATED-01 | Pass（automated） | preview capture失敗を注入し、`VIDEO_PREVIEW_FAILED / NeedsPreview`、作成wrapperのrollback、config wrapper未保存、開始不可を確認。失敗解除後の再prepareも成功した。rollback APIも失敗させると`PREPARE_ROLLBACK_FAILED / Uncertain`となり、apply/composition journalを保持して開始不可になることを確認。古いpreview revisionでは現在sceneを切り替えず`PREVIEW_REQUIRED`で開始を拒否した |
+| V3-TARGET-SETTINGS-AUTOMATED-01 | Pass（automated） | target選択時の設定書き込みAPI失敗では管理sourceを採用せず、設定を確定しないことを確認。書き込み成功後の読み戻し不一致では旧設定へ戻し、`SOURCE_SETTINGS_UNVERIFIED`で採用を拒否することを確認。target raw値やdevice名はsnapshotへ出さない |
 | V3-MAC-DISPLAY-01 | Pass | OBS UIで物理ディスプレイを選択して実映像を確認し、NicoFlowの「OBS 設定を確認」、prepare、専用previewでも非黒frameを確認した。危険な`screen_capture` property列挙は再実行していない |
 | V3-MAC-AUDIO-SIGNAL-01 | Pass | macOSのOBSマイク権限は有効。管理マイクへ発話し、`InputVolumeMeters`でピーク `-36.04 dB` を取得。同時に同じdeviceを使用する既存global audioも同一ピークを示した |
 | V3-MAC-AUDIO-01 | Pass | 管理マイクの実入力ピーク `-11.16 dB` を確認。配信を止めずmute/unmuteを2回行い、`true`/`false`の読み戻しが各回一致。解除後も配信継続 |
@@ -777,6 +783,12 @@ observed failure:
 | V3-FAIL-12 | 土台シーンドロップダウンの定期再描画が、操作途中のselection IDより保存済みbase sceneを優先したため、利用者が選んだシーンがApply前に戻ることがあった | カタログ内に現在のselection IDが残っている間はその選択を優先し、カタログ更新でIDが失効した場合だけ保存済みラベルへ戻すよう修正。再描画後の選択保持contract testを追加 |
 | V3-FAIL-13 | preview取得がJPEGの形式だけを確認し、全面黒frameも`Fresh / プレビュー確認済み`として開始を通していた。対象sourceの非表示を見逃し、ユーザーには配信可否が分からない黒枠だけが残った | JPEGを復号して非黒画素率を検証し、全面黒を`VIDEO_PREVIEW_BLACK / NeedsAttention / StartStream 0`へ落とす実装を追加。preview更新拒否とprepare時拒否、開始遮断の回帰テスト2件を追加し、修正版実機で黒frame注入、開始無効、対象復旧後の非黒preview復帰を確認 |
 | V3-FAIL-14 | `VideoController::prepare`がsource消失、source kind不一致、権限要求を一律`Failed`にし、設計上の`NeedsAttention`や復旧導線と食い違っていた | 構造化エラーコードから状態を決める関数を追加し、`SOURCE_MISSING`、`SOURCE_KIND_MISMATCH`、`CAPTURE_PERMISSION_REQUIRED`などを`NeedsAttention`へ分類。fake transportによる3経路と、開始不可・`OBS を表示`維持の回帰テストを追加 |
+| V3-FAIL-15 | group内の探索が、group直下のscene参照だけを再帰し、nested groupの`isGroup`を再帰対象にしていなかった。2段階目のgroup内にある移設対象やwrapper参照を見落とす可能性があった | scene graphとmigration探索の両方にgroup専用の再帰処理を追加。2段階group内の画像検出、wrapper循環拒否、OBS変更0件、開始不可の回帰テスト2件を追加。実OBSでのgroup応答試験は未実施 |
+| V3-FAIL-16 | staged inputの期限切れ・消失時にcatalog entryだけを置き換え、未採用の旧inputをOBSへ残していた。再選択を繰り返すと管理外の一時sourceが蓄積する可能性があった | 期限切れ時とjournal reconcile時に、未採用inputだけを保存UUIDと一致させて削除するよう修正。失効時削除とjournal空化の回帰テスト2件を追加。採用済みsourceは削除対象外 |
+| V3-FAIL-17 | selection journal reconcileが削除API失敗を無視してjournalを空にしていたため、OBS切断中の未採用inputを次回起動で再回収できなかった | 削除またはOBS照会に失敗したentryだけをjournalへ残し、接続復旧後のreconcileでUUID一致削除を再試行するよう修正。失敗保持と再試行成功の回帰テストを追加 |
+| V3-FAIL-18 | preview取得失敗後のrollbackも失敗した場合、`apply/composition` journalを消してから`PREPARE_ROLLBACK_FAILED`を返していたため、再起動時の復旧材料を失う可能性があった | rollback成功時だけjournalを消去し、失敗時は両journalを保持して`Uncertain`、開始不可にするよう修正。OBS切断を模したrollback失敗の回帰テストを追加 |
+| V3-FAIL-19 | selection journal reconcileが「adopted=trueかつ設定済み」の両方を要求していたため、設定保存後のadopted記録失敗時に管理sourceを削除し得た | 設定に存在するUUIDはadopted記録に依存せず保持し、両方とも未確定の入力だけをcleanup対象にするよう修正。設定済みUUID保持の回帰テストを追加 |
+| V3-FAIL-20 | target選択の設定書き込み失敗と読み戻し不一致に対する障害注入テストがなく、採用済み扱いや設定残留の可能性を自動検証できていなかった | fake transportへ書き込み失敗と次回書き込み無視を注入可能にし、失敗時はsource未採用、読み戻し不一致時は旧設定復元となる回帰テスト2件を追加 |
 
 この時点では、camera / display / windowのprepare、preview、wrapper reconcile、
 NicoFlow / OBS再起動、管理マイクの実入力とmute、所有OBSの連動終了、

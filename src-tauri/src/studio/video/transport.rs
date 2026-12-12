@@ -339,7 +339,12 @@ struct MockVideoState {
     muted: HashMap<String, bool>,
     next_id: i64,
     screenshot_data_url: String,
+    screenshot_error: Option<&'static str>,
     input_error: Option<&'static str>,
+    input_settings_error: Option<&'static str>,
+    ignored_input_settings_writes: usize,
+    remove_input_error: Option<&'static str>,
+    remove_scene_error: Option<&'static str>,
     request_count: usize,
 }
 
@@ -411,6 +416,10 @@ impl MockVideoTransport {
         self.state.lock().await.screenshot_data_url = data_url;
     }
 
+    pub async fn set_screenshot_error(&self, code: Option<&'static str>) {
+        self.state.lock().await.screenshot_error = code;
+    }
+
     pub async fn add_existing_input(&self, uuid: &str, name: &str, kind: &str, settings: Value) {
         let mut state = self.state.lock().await;
         state.inputs.insert(
@@ -461,6 +470,22 @@ impl MockVideoTransport {
 
     pub async fn set_input_error(&self, code: Option<&'static str>) {
         self.state.lock().await.input_error = code;
+    }
+
+    pub async fn set_input_settings_error(&self, code: Option<&'static str>) {
+        self.state.lock().await.input_settings_error = code;
+    }
+
+    pub async fn ignore_next_input_settings_writes(&self, count: usize) {
+        self.state.lock().await.ignored_input_settings_writes = count;
+    }
+
+    pub async fn set_remove_input_error(&self, code: Option<&'static str>) {
+        self.state.lock().await.remove_input_error = code;
+    }
+
+    pub async fn set_remove_scene_error(&self, code: Option<&'static str>) {
+        self.state.lock().await.remove_scene_error = code;
     }
 
     pub async fn input_exists(&self, uuid: &str) -> bool {
@@ -589,6 +614,9 @@ impl ObsVideoTransport for MockVideoTransport {
     async fn video_remove_scene(&self, uuid: &str) -> Result<(), StudioError> {
         let mut state = self.state.lock().await;
         state.request_count += 1;
+        if let Some(code) = state.remove_scene_error {
+            return Err(StudioError::Video(code));
+        }
         state.scenes.remove(uuid);
         state.scene_items.remove(uuid);
         Ok(())
@@ -666,6 +694,13 @@ impl ObsVideoTransport for MockVideoTransport {
     ) -> Result<(), StudioError> {
         let mut state = self.state.lock().await;
         state.request_count += 1;
+        if let Some(code) = state.input_settings_error {
+            return Err(StudioError::Video(code));
+        }
+        if state.ignored_input_settings_writes > 0 {
+            state.ignored_input_settings_writes -= 1;
+            return Ok(());
+        }
         let current = state
             .settings
             .get_mut(uuid)
@@ -691,6 +726,9 @@ impl ObsVideoTransport for MockVideoTransport {
     async fn video_remove_input(&self, uuid: &str) -> Result<(), StudioError> {
         let mut state = self.state.lock().await;
         state.request_count += 1;
+        if let Some(code) = state.remove_input_error {
+            return Err(StudioError::Video(code));
+        }
         state.inputs.remove(uuid);
         state.settings.remove(uuid);
         for items in state.scene_items.values_mut() {
@@ -844,6 +882,9 @@ impl ObsVideoTransport for MockVideoTransport {
     async fn video_screenshot_data_url(&self, _source_uuid: &str) -> Result<String, StudioError> {
         let mut state = self.state.lock().await;
         state.request_count += 1;
+        if let Some(code) = state.screenshot_error {
+            return Err(StudioError::Video(code));
+        }
         Ok(state.screenshot_data_url.clone())
     }
 }
