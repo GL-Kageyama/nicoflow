@@ -970,7 +970,22 @@ impl VideoController {
         if !preview_matches_connection {
             return Err(StudioError::Video("PREVIEW_REQUIRED"));
         }
-        self.verify_prepared().await?;
+        if let Err(error) = self.verify_prepared().await {
+            let phase = prepare_error_phase(error.code());
+            self.mutate_snapshot(|snapshot| {
+                snapshot.phase = phase;
+                snapshot.operation = VideoOperationSnapshot::Failed {
+                    code: error.code().into(),
+                    previous_preserved: true,
+                };
+                snapshot.previewed_revision = None;
+                snapshot.preview = VideoPreviewStatus::Failed {
+                    code: error.code().into(),
+                };
+                snapshot.message = Some(error.safe_message().into());
+            });
+            return Err(error);
+        }
         let wrapper = snapshot
             .composition
             .wrapper_scene
@@ -2396,24 +2411,18 @@ impl VideoController {
         let role_key = role_key(role);
         let existing = { self.catalogs.lock().staged.get(role_key).cloned() };
         if let Some(staged) = existing {
-            if staged.expires_at > Instant::now()
-                && self
-                    .transport
-                    .video_input(&staged.input_uuid)
-                    .await?
-                    .is_some()
-            {
+            let input_exists = self
+                .transport
+                .video_input(&staged.input_uuid)
+                .await?
+                .is_some();
+            if staged.kind == adapter.kind && staged.expires_at > Instant::now() && input_exists {
                 return Ok(staged);
             }
-            if !staged.adopted
-                && self
-                    .transport
-                    .video_input(&staged.input_uuid)
-                    .await?
-                    .is_some()
-            {
+            let video = self.config.load().studio.video.clone();
+            if input_exists && !video_source_is_configured(&video, &staged.input_uuid) {
                 #[cfg(debug_assertions)]
-                eprintln!("[nicoflow] removing expired unadopted staged video input");
+                eprintln!("[nicoflow] removing unconfigured staged video input");
                 self.transport
                     .video_remove_input(&staged.input_uuid)
                     .await?;
@@ -2475,10 +2484,15 @@ impl VideoController {
 
     fn save_selection_journal(&self, include_adopted: bool) -> Result<(), StudioError> {
         let catalogs = self.catalogs.lock();
+        let video = self.config.load().studio.video.clone();
         let entries = catalogs
             .staged
             .values()
-            .filter(|entry| include_adopted || !entry.adopted)
+            .filter(|entry| {
+                include_adopted
+                    || !entry.adopted
+                    || !video_source_is_configured(&video, &entry.input_uuid)
+            })
             .map(|entry| StagedVideoInputJournal {
                 input_uuid: entry.input_uuid.clone(),
                 input_name: entry.input_name.clone(),
@@ -2514,24 +2528,15 @@ impl VideoController {
             return;
         };
         let video = self.config.load().studio.video.clone();
-        let configured_uuids = [
-            video.primary.as_ref(),
-            video.camera_overlay.as_ref(),
-            video.microphone.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|source| source.uuid.as_str())
-        .collect::<HashSet<_>>();
         let mut remaining = Vec::new();
         for entry in intent.entries {
-            if entry.adopted || configured_uuids.contains(entry.input_uuid.as_str()) {
+            if video_source_is_configured(&video, &entry.input_uuid) {
                 continue;
             }
             let cleanup = match self.transport.video_input(&entry.input_uuid).await {
                 Ok(Some(_)) => {
                     #[cfg(debug_assertions)]
-                    eprintln!("[nicoflow] reconciling unadopted staged video input");
+                    eprintln!("[nicoflow] reconciling unconfigured staged video input");
                     self.transport.video_remove_input(&entry.input_uuid).await
                 }
                 Ok(None) => Ok(()),
@@ -2664,6 +2669,17 @@ fn selection_snapshot(video: &VideoConfig) -> VideoSelectionSnapshot {
 
 fn has_required_selection(video: &VideoConfig) -> bool {
     video.purpose.is_some() && video.base_scene.is_some() && video.primary.is_some()
+}
+
+fn video_source_is_configured(video: &VideoConfig, input_uuid: &str) -> bool {
+    [
+        video.primary.as_ref(),
+        video.camera_overlay.as_ref(),
+        video.microphone.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|source| source.uuid == input_uuid)
 }
 
 fn validate_ready_for_prepare(video: &VideoConfig) -> Result<(), StudioError> {
@@ -3349,6 +3365,99 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn source_loss_after_prepare_moves_display_or_window_to_attention_before_start() {
+        for purpose in [VideoPurpose::Display, VideoPurpose::Window] {
+            let harness = connected_harness(purpose).await;
+            harness
+                .controller
+                .prepare(false, false)
+                .await
+                .expect("prepare video");
+            let original_scene = harness.transport.current_scene().await;
+            harness.transport.remove_existing_input(PRIMARY_UUID).await;
+
+            let error = harness
+                .controller
+                .before_start()
+                .await
+                .expect_err("source loss after prepare");
+            assert_eq!(error.code(), "SOURCE_MISSING");
+            let snapshot = harness.controller.snapshot();
+            assert_eq!(snapshot.phase, VideoPhase::NeedsAttention);
+            assert_eq!(
+                snapshot.operation,
+                VideoOperationSnapshot::Failed {
+                    code: "SOURCE_MISSING".into(),
+                    previous_preserved: true,
+                }
+            );
+            assert_eq!(snapshot.previewed_revision, None);
+            assert_eq!(
+                snapshot.preview,
+                VideoPreviewStatus::Failed {
+                    code: "SOURCE_MISSING".into(),
+                }
+            );
+            assert_eq!(
+                snapshot.message.as_deref(),
+                Some("選択した映像または音声が見つかりません。OBS を表示して確認してください。")
+            );
+            assert_eq!(harness.transport.current_scene().await, original_scene);
+
+            cleanup(&harness);
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_wrapper_item_after_prepare_moves_to_attention_before_start() {
+        let harness = connected_harness(VideoPurpose::Window).await;
+        harness
+            .controller
+            .prepare(false, false)
+            .await
+            .expect("prepare video");
+        let original_scene = harness.transport.current_scene().await;
+        let wrapper = harness
+            .controller
+            .snapshot()
+            .composition
+            .wrapper_scene
+            .expect("wrapper scene");
+        assert!(
+            harness
+                .transport
+                .remove_existing_scene_item(&wrapper.uuid, PRIMARY_UUID)
+                .await
+        );
+
+        let error = harness
+            .controller
+            .before_start()
+            .await
+            .expect_err("removed wrapper item");
+        assert_eq!(error.code(), "SOURCE_MISSING");
+        let snapshot = harness.controller.snapshot();
+        assert_eq!(snapshot.phase, VideoPhase::NeedsAttention);
+        assert_eq!(
+            snapshot.operation,
+            VideoOperationSnapshot::Failed {
+                code: "SOURCE_MISSING".into(),
+                previous_preserved: true,
+            }
+        );
+        assert_eq!(snapshot.previewed_revision, None);
+        assert_eq!(
+            snapshot.preview,
+            VideoPreviewStatus::Failed {
+                code: "SOURCE_MISSING".into(),
+            }
+        );
+        assert_eq!(harness.transport.current_scene().await, original_scene);
+
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
     async fn stale_preview_revision_blocks_start_before_scene_switch() {
         let harness = connected_harness(VideoPurpose::Camera).await;
         harness
@@ -3505,6 +3614,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn missing_display_or_window_source_requires_attention_without_start() {
+        for purpose in [VideoPurpose::Display, VideoPurpose::Window] {
+            let harness = connected_harness(purpose).await;
+            harness.transport.remove_existing_input(PRIMARY_UUID).await;
+
+            let error = harness
+                .controller
+                .prepare(false, false)
+                .await
+                .expect_err("missing display or window source");
+            assert_eq!(error.code(), "SOURCE_MISSING");
+            let snapshot = harness.controller.snapshot();
+            assert_eq!(snapshot.phase, VideoPhase::NeedsAttention);
+            assert!(!snapshot.composition.prepared);
+            assert_eq!(snapshot.previewed_revision, None);
+            assert_eq!(
+                snapshot
+                    .selection
+                    .primary
+                    .as_ref()
+                    .map(|source| source.uuid.as_str()),
+                Some(PRIMARY_UUID)
+            );
+            assert_eq!(harness.transport.current_scene().await, "scene-user");
+
+            let start_error = harness
+                .controller
+                .before_start()
+                .await
+                .expect_err("missing display or window source must block start");
+            assert_eq!(start_error.code(), "VIDEO_NOT_PREPARED");
+
+            cleanup(&harness);
+        }
+    }
+
+    #[tokio::test]
     async fn primary_kind_mismatch_requires_attention_without_fallback_or_start() {
         let harness = connected_harness(VideoPurpose::Camera).await;
         harness
@@ -3568,6 +3714,42 @@ mod tests {
         assert_eq!(start_error.code(), "VIDEO_NOT_PREPARED");
 
         cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn display_or_window_permission_error_requires_attention_without_start() {
+        for purpose in [VideoPurpose::Display, VideoPurpose::Window] {
+            let harness = connected_harness(purpose).await;
+            harness
+                .transport
+                .set_input_error(Some("CAPTURE_PERMISSION_REQUIRED"))
+                .await;
+
+            let error = harness
+                .controller
+                .prepare(false, false)
+                .await
+                .expect_err("display or window permission required");
+            assert_eq!(error.code(), "CAPTURE_PERMISSION_REQUIRED");
+            let snapshot = harness.controller.snapshot();
+            assert_eq!(snapshot.phase, VideoPhase::NeedsAttention);
+            assert!(!snapshot.composition.prepared);
+            assert_eq!(snapshot.previewed_revision, None);
+            assert_eq!(
+                snapshot.message.as_deref(),
+                Some("映像または音声の取得権限が必要です。OBS を表示して権限を確認してください。")
+            );
+            assert_eq!(harness.transport.current_scene().await, "scene-user");
+
+            let start_error = harness
+                .controller
+                .before_start()
+                .await
+                .expect_err("display or window permission error must block start");
+            assert_eq!(start_error.code(), "VIDEO_NOT_PREPARED");
+
+            cleanup(&harness);
+        }
     }
 
     #[tokio::test]
@@ -3905,6 +4087,135 @@ mod tests {
                 .input_exists(&replacement.input_uuid)
                 .await
         );
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn staged_input_kind_mismatch_is_replaced_without_leaking_old_input() {
+        let harness = video_harness(test_video_config(VideoPurpose::Camera)).await;
+        let display_adapter = input_kind_for(VideoPurpose::Display, VideoSourceRole::Primary)
+            .expect("display adapter");
+        let display = harness
+            .controller
+            .ensure_staged(
+                VideoSourceRole::Primary,
+                VideoPurpose::Display,
+                display_adapter,
+            )
+            .await
+            .expect("display staging");
+        let camera_adapter =
+            input_kind_for(VideoPurpose::Camera, VideoSourceRole::Primary).expect("camera adapter");
+        let camera = harness
+            .controller
+            .ensure_staged(
+                VideoSourceRole::Primary,
+                VideoPurpose::Camera,
+                camera_adapter,
+            )
+            .await
+            .expect("camera staging");
+
+        assert_ne!(display.kind, camera.kind);
+        assert_ne!(display.input_uuid, camera.input_uuid);
+        assert!(
+            !harness.transport.input_exists(&display.input_uuid).await,
+            "unadopted staged input from the previous purpose must be removed"
+        );
+        assert!(harness.transport.input_exists(&camera.input_uuid).await);
+        assert_eq!(
+            harness
+                .controller
+                .catalogs
+                .lock()
+                .staged
+                .get("primary")
+                .expect("camera staged entry")
+                .kind,
+            camera_adapter.kind
+        );
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn adopted_staged_input_is_removed_after_configuration_reference_is_cleared() {
+        let harness = video_harness(test_video_config(VideoPurpose::Camera)).await;
+        let display_adapter = input_kind_for(VideoPurpose::Display, VideoSourceRole::Primary)
+            .expect("display adapter");
+        let display = harness
+            .controller
+            .ensure_staged(
+                VideoSourceRole::Primary,
+                VideoPurpose::Display,
+                display_adapter,
+            )
+            .await
+            .expect("display staging");
+        harness
+            .controller
+            .mark_staged_adopted(VideoSourceRole::Primary, &display.input_uuid);
+
+        let camera_adapter =
+            input_kind_for(VideoPurpose::Camera, VideoSourceRole::Primary).expect("camera adapter");
+        let camera = harness
+            .controller
+            .ensure_staged(
+                VideoSourceRole::Primary,
+                VideoPurpose::Camera,
+                camera_adapter,
+            )
+            .await
+            .expect("camera staging");
+
+        assert!(
+            !harness.transport.input_exists(&display.input_uuid).await,
+            "adopted input is removable after its configuration reference is cleared"
+        );
+        assert!(harness.transport.input_exists(&camera.input_uuid).await);
+        assert!(harness
+            .controller
+            .journal
+            .load_selection()
+            .expect("selection journal")
+            .entries
+            .iter()
+            .all(|entry| entry.input_uuid != display.input_uuid));
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn adopted_unconfigured_staged_input_remains_journaled_for_reconcile() {
+        let harness = video_harness(test_video_config(VideoPurpose::Camera)).await;
+        let display_adapter = input_kind_for(VideoPurpose::Display, VideoSourceRole::Primary)
+            .expect("display adapter");
+        let display = harness
+            .controller
+            .ensure_staged(
+                VideoSourceRole::Primary,
+                VideoPurpose::Display,
+                display_adapter,
+            )
+            .await
+            .expect("display staging");
+        harness
+            .controller
+            .mark_staged_adopted(VideoSourceRole::Primary, &display.input_uuid);
+
+        harness
+            .controller
+            .save_selection_journal(false)
+            .expect("selection journal");
+
+        assert!(harness
+            .controller
+            .journal
+            .load_selection()
+            .expect("selection journal")
+            .entries
+            .iter()
+            .any(|entry| entry.input_uuid == display.input_uuid));
+        harness.controller.reconcile_selection_journal().await;
+        assert!(!harness.transport.input_exists(&display.input_uuid).await);
         cleanup(&harness);
     }
 

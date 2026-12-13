@@ -195,7 +195,7 @@ fn parse_text_renderer(renderer: &Value) -> Option<ChatComment> {
     let (author, runs, text) = parse_author_and_runs(renderer)?;
     Some(ChatComment {
         id: prefixed("yt", id),
-        received_at: now_ms(),
+        received_at: timestamp_ms(renderer).unwrap_or_else(now_ms),
         author,
         runs,
         text,
@@ -228,7 +228,7 @@ fn parse_paid_renderer(renderer: &Value, sticker: bool) -> Option<ChatComment> {
     let tier = tier_for_color(&color);
     Some(ChatComment {
         id: prefixed("yt", id),
-        received_at: now_ms(),
+        received_at: timestamp_ms(renderer).unwrap_or_else(now_ms),
         author,
         runs,
         text,
@@ -261,7 +261,7 @@ fn parse_membership_renderer(renderer: &Value) -> Option<ChatComment> {
         .unwrap_or_else(|| months_from_value(renderer));
     Some(ChatComment {
         id: prefixed("yt", id),
-        received_at: now_ms(),
+        received_at: timestamp_ms(renderer).unwrap_or_else(now_ms),
         author,
         runs,
         text,
@@ -514,6 +514,15 @@ fn simple_text(value: &Value) -> Option<String> {
     Some(text.to_owned())
 }
 
+fn timestamp_ms(renderer: &Value) -> Option<i64> {
+    let microseconds = renderer.get("timestampUsec").and_then(|value| {
+        value
+            .as_u64()
+            .or_else(|| value.as_str().and_then(|value| value.parse().ok()))
+    })?;
+    Some((microseconds / 1_000).min(i64::MAX as u64) as i64)
+}
+
 fn last_thumbnail_url(value: &Value) -> Option<String> {
     let thumbnails = value.get("image")?.get("thumbnails")?.as_array()?;
     let selected = thumbnails.last()?;
@@ -656,6 +665,44 @@ mod tests {
                 .any(|run| matches!(run, Run::Emoji { label, .. } if label == ":nico:"))
         }));
         assert_eq!(next_continuation(&value), Some(("next-token".into(), 3000)));
+    }
+
+    #[test]
+    fn chat_renderer_uses_youtube_timestamp_instead_of_parse_time() {
+        let value = serde_json::json!({
+            "liveChatTextMessageRenderer": {
+                "id": "timestamped-message",
+                "timestampUsec": "1797147493673537",
+                "authorExternalChannelId": "author",
+                "authorName": {"simpleText": "Viewer"},
+                "message": {"runs": [{"text": "hello"}]}
+            }
+        });
+        let actions = parse_actions(&value);
+        assert!(matches!(
+            actions.as_slice(),
+            [ParsedAction::Chat(comment)]
+                if comment.received_at == 1_797_147_493_673
+        ));
+    }
+
+    #[test]
+    fn chat_renderer_accepts_numeric_youtube_timestamps() {
+        let value = serde_json::json!({
+            "liveChatTextMessageRenderer": {
+                "id": "numeric-message",
+                "timestampUsec": 1_797_147_494_678_914_u64,
+                "authorExternalChannelId": "author",
+                "authorName": {"simpleText": "Viewer"},
+                "message": {"runs": [{"text": "hello"}]}
+            }
+        });
+        let actions = parse_actions(&value);
+        assert!(matches!(
+            actions.as_slice(),
+            [ParsedAction::Chat(comment)]
+                if comment.received_at == 1_797_147_494_678
+        ));
     }
 
     #[test]

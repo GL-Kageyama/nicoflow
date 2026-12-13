@@ -15,7 +15,7 @@ use super::{Source, SourceError};
 use crate::state::{now_ms, ConnStatus, ErrorKind, Event};
 
 pub(crate) const USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) \
-AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
+AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 
 pub struct Innertube {
     client: Client,
@@ -26,6 +26,7 @@ pub struct Innertube {
     client_version: String,
     client_context: Value,
     continuation: Option<String>,
+    initial_actions: Vec<ParsedAction>,
     waiting_for_start: bool,
     was_live: bool,
 }
@@ -53,6 +54,7 @@ impl Innertube {
             client_version: String::new(),
             client_context: json!({}),
             continuation: None,
+            initial_actions: Vec::new(),
             waiting_for_start: false,
             was_live: false,
         }
@@ -76,6 +78,9 @@ impl Innertube {
             return Err(http_error(status));
         }
         let html = response.text().await.map_err(network_error)?;
+        if is_live_chat_access_error(&html) {
+            return Err(SourceError::LoginRequired);
+        }
         let (api_key, client_version) =
             innertube_params(&html).map_err(|error| SourceError::Parse(error.to_string()))?;
         let client_context =
@@ -94,6 +99,7 @@ impl Innertube {
         self.client_version = client_version;
         self.client_context = client_context;
         self.continuation = Some(continuation);
+        self.initial_actions = parse_actions(&initial);
         self.waiting_for_start = is_live(&initial) == Some(false);
         Ok(())
     }
@@ -179,6 +185,33 @@ impl Source for Innertube {
         let mut failures = 0_u32;
         let mut parse_failures = 0_u32;
         let mut live_announced = false;
+
+        let initial_actions = std::mem::take(&mut self.initial_actions);
+        let has_initial_user_message = initial_actions.iter().any(|action| {
+            matches!(
+                action,
+                ParsedAction::Chat(comment)
+                    if comment.kind != crate::state::MessageKind::Membership
+            )
+        });
+        if self.waiting_for_start && has_initial_user_message {
+            self.waiting_for_start = false;
+        }
+        if !self.waiting_for_start && !initial_actions.is_empty() {
+            live_announced = true;
+            self.was_live = true;
+            let _ = tx
+                .send(Event::Status {
+                    state: ConnStatus::Live { since: now_ms() },
+                })
+                .await;
+        }
+        for action in initial_actions {
+            if tx.send(action_event(action)).await.is_err() {
+                return Err(SourceError::Cancelled);
+            }
+        }
+
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(SourceError::Cancelled);
@@ -318,6 +351,12 @@ fn is_video_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
+fn is_live_chat_access_error(html: &str) -> bool {
+    html.contains("チャットをご利用いただけません")
+        || html.contains("この動画は再生できません")
+        || html.contains("Something went wrong")
+}
+
 fn action_event(action: ParsedAction) -> Event {
     match action {
         ParsedAction::Chat(comment) => Event::Chat(comment),
@@ -420,7 +459,87 @@ mod tests {
 
     #[test]
     fn user_agent_is_accepted_by_youtube_live_chat() {
-        assert!(USER_AGENT.contains("Chrome/142.0.0.0"));
+        assert!(USER_AGENT.contains("Chrome/159.0.0.0"));
+    }
+
+    #[test]
+    fn live_chat_access_error_pages_are_not_reported_as_parse_failures() {
+        for html in [
+            "<h1>チャットをご利用いただけません</h1>",
+            "<h1>この動画は再生できません</h1>",
+            "<title>Something went wrong</title>",
+        ] {
+            assert!(is_live_chat_access_error(html));
+        }
+        assert!(!is_live_chat_access_error(
+            r#"<script>ytcfg.set({"INNERTUBE_API_KEY":"test"});</script>"#
+        ));
+    }
+
+    #[tokio::test]
+    async fn live_chat_access_error_page_maps_to_login_required() {
+        let (base, task, _) = fake_youtube(
+            "<h1>この動画は再生できません</h1>".into(),
+            "{}".into(),
+            false,
+        )
+        .await;
+        let mut source = Innertube::new_with_base("dQw4w9WgXcQ".into(), "ja".into(), &base);
+        assert!(matches!(
+            source.resolve().await,
+            Err(SourceError::LoginRequired)
+        ));
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn sends_existing_chat_actions_from_the_initial_page() {
+        let initial_action = json!({
+            "addChatItemAction": {
+                "item": {
+                    "liveChatTextMessageRenderer": {
+                        "id": "initial-message",
+                        "authorExternalChannelId": "initial-author",
+                        "authorName": {"simpleText": "Initial viewer"},
+                        "message": {"runs": [{"text": "already in chat"}]}
+                    }
+                }
+            }
+        });
+        let page = include_str!("../../../testdata/watch_basic.html").replacen(
+            "\"continuations\": [",
+            &format!("\"actions\": [{initial_action}], \"continuations\": ["),
+            1,
+        );
+        let body = include_str!("../../../testdata/live_chat_basic.json").to_owned();
+        let (base, task, _) = fake_youtube(page, body, false).await;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(32);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let source_cancel = cancel.clone();
+        let mut source = Innertube::new_with_base("dQw4w9WgXcQ".into(), "ja".into(), &base);
+        let source_task = tokio::spawn(async move { source.run(tx, source_cancel).await });
+
+        let mut initial_id = None;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while tokio::time::Instant::now() < deadline {
+            let Ok(Some(event)) = tokio::time::timeout(Duration::from_millis(500), rx.recv()).await
+            else {
+                continue;
+            };
+            if let Event::Chat(comment) = event {
+                if comment.id == "yt:initial-message" {
+                    initial_id = Some(comment.id);
+                    break;
+                }
+            }
+        }
+        assert_eq!(initial_id.as_deref(), Some("yt:initial-message"));
+        cancel.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            source_task.await.expect("join"),
+            Err(SourceError::Cancelled)
+        ));
+        task.abort();
     }
 
     #[test]

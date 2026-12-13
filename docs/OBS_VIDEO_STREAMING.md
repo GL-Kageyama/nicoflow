@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Draft 2.11（実装・自動テスト・macOS主要経路Pass、Windows 11 / OBS 33画面・限定公開配信Partial Pass、視聴者側A/V同期Blocked） |
+| 状態 | Draft 2.15（実装・自動テスト・macOS display / window再検証Pass、macOS 30分18秒限定公開配信Partial Pass、限定公開チャット・ログアウト視聴Pass、Windows 11 / OBS 33画面・限定公開配信Partial Pass、camera / 実音声・視聴者側A/V同期Blocked） |
 | 対象ブランチ | `codex/obs-video-streaming-v3` |
 | 基準 commit | `9af4cbffe5b2ec31df04b5843d7690a0f04c2ec289e906db818ae95272cd10f1` |
 | 対象バージョン | 第3版 MVP |
@@ -20,6 +20,7 @@
 - [第3版 実装計画](OBS_VIDEO_STREAMING_IMPLEMENTATION_PLAN.md)
 - [第3版 テスト計画](OBS_VIDEO_STREAMING_TEST_PLAN.md)
 - [Windows 11 実機受け入れ記録](WINDOWS_11_V3_ACCEPTANCE.md)
+- [macOS 実機受け入れ記録](MACOS_V3_ACCEPTANCE.md)
 
 ## 1. 目的
 
@@ -175,6 +176,40 @@ Studio無効化はPassした。限定公開配信は初回18分33秒で実コメ
 物理カメラ・ゲーム映像、制御された実発話と視聴者側A/V同期、
 8 GB性能、OBS 31、正常終了連動はBlockedである。macOSのPass/BlockedをWindowsへ
 読み替えない。
+
+2026-12-13のmacOS再検証では、所有OBSの起動・非表示・`OBS を表示`・通常終了、
+停止中OBS再起動後の再接続、wrapper重複防止、video / Studio無効化、最新releaseの
+Studio無効起動をPassした。画面・ウィンドウからカメラへのpurpose変更で旧
+`screen_capture` staged inputを誤再利用する不具合を検出し、staged kindの一致を
+必須化して旧source削除回帰testを追加した。追加監査では、採用済みでもpurpose変更で
+設定参照が消えたsourceが残り得るため、cleanup判定をadopted flagではなく設定参照へ
+統一し、journal再調整を含む回帰test 2件を追加した。さらにdisplay / windowの
+source消失と権限要求をfake transportで検証する回帰test 2件を追加し、
+開始直前`verify_prepared`失敗時にsnapshotが`Prepared`のまま残る不具合も修正した。
+prepare後のsource消失とwrapper item消失で`NeedsAttention`、preview失効、program scene
+不変、開始不可を確認する回帰test 2件を追加した。コメント取得では古いUser-Agentと
+アクセス拒否HTMLの誤分類を修正し、初期チャット応答に含まれる既存コメントを
+継続トークンと同時に取り込むよう修正して回帰test 3件を追加した。初回実機では
+履歴全体が接続時刻として扱われ、24秒の連投抑制が50件へ誤適用されたため、
+YouTubeの`timestampUsec`を`received_at`へ変換する回帰test 2件も追加した。
+Rust 267件、Node 86件、
+docs / secret / diffはPassした。OBS UIで確定したdisplay sourceとwindow方式の双方で
+prepare、非黒previewをPassした。限定公開配信は30分25秒、約6,171 kbps、drop 0、
+画像差し替え20回、停止12秒待機、元scene復帰をPassした。公開YouTube Liveでは
+接続直後に`受信64 / 送信53 / フィルタ11`を確認した。今回の限定公開枠は
+未認証クライアントへアクセス拒否を返したため、NicoFlowの限定公開コメント受信と
+独立視聴はBlockedである。今回の実行環境は入力可能なcamera / audioが0件で、
+実camera preview・実音声・A-VはBlockedである。
+
+最終DMGでは別の限定公開枠`UEGDurnfCAk`を30分18秒配信し、約6,171 kbps、
+drop 0、再接続0、YouTube品質`非常に良い`を確認した。画像差し替え2回でも
+stream再開始はなく、実コメント`MM`をNicoFlowが`受信1 / 送信1 / フィルタ0 /
+OBS表示1`、初回表示遅延6.5秒で反映した。ログアウトした独立ブラウザでも
+限定公開バッジ、進行中の映像、ライブ時計、チャットパネル、実コメントを確認し、
+先行枠の限定公開映像・チャットBlockedは解消した。停止後は元scene
+`NicoFlow Setup - 04D2BE`へ戻り、NicoFlow PID `30254` / OBS PID `30264`を
+`Quit NicoFlow`で終了して残存0を確認した。実音声とA/V同期は引き続きBlockedである。
+詳細は[macOS 実機受け入れ記録](MACOS_V3_ACCEPTANCE.md)に分離する。
 
 ### 8.1 カメラ配信
 

@@ -467,6 +467,16 @@ impl MockVideoTransport {
         }
     }
 
+    pub async fn remove_existing_scene_item(&self, scene_uuid: &str, source_uuid: &str) -> bool {
+        let mut state = self.state.lock().await;
+        let Some(items) = state.scene_items.get_mut(scene_uuid) else {
+            return false;
+        };
+        let before = items.len();
+        items.retain(|item| item.source_uuid != source_uuid);
+        items.len() != before
+    }
+
     pub async fn set_existing_input_kind(&self, uuid: &str, kind: &str) {
         if let Some(input) = self.state.lock().await.inputs.get_mut(uuid) {
             input.kind = kind.into();

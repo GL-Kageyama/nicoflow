@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Draft 1.6（実装反映、macOS主要経路、Windows 11 / OBS 33の画面・限定公開配信・復旧結果を追記） |
+| 状態 | Draft 2.0（実装反映、macOS display / window・30分18秒限定公開配信Partial Pass、限定公開チャット・ログアウト視聴Pass、実音声/A-V Blocked、Windows 11 / OBS 33結果を追記） |
 | 親文書 | [第3版 OBS 動画配信 要件定義](OBS_VIDEO_STREAMING.md) |
 | 実装計画 | [第3版 OBS 動画配信 実装計画](OBS_VIDEO_STREAMING_IMPLEMENTATION_PLAN.md) |
 | テスト計画 | [第3版 OBS 動画配信 テスト計画](OBS_VIDEO_STREAMING_TEST_PLAN.md) |
@@ -1275,6 +1275,27 @@ Windows 11 / OBS 33.0.3の2026-12-13実測は
 - cameraの`device`、microphoneの`device_id`列挙は成立する。
 - cameraの`enable_audio=false`、screenの`hide_obs=true`、mute読み戻しは成立する。
 - scene/input削除はUUIDで行え、一覧反映遅延には最大1秒の再読みが必要な場合がある。
+- purposeを画面・ウィンドウからカメラへ変えた際、期限内の未採用
+  `screen_capture` staged inputをkind確認なしで再利用していた。staged inputは
+  `staged.kind == adapter.kind` のときだけ再利用し、設定から未参照のsourceは
+  adopted flagにかかわらず削除してから現在kindを作る。
+- purpose変更で採用済みsourceの設定参照が消えても、cleanupが`adopted=true`だけを
+  根拠に保持していた。`primary / camera_overlay / microphone`の現在設定を正とし、
+  未参照entryを削除する。`save_selection_journal(false)`も未参照の採用済みentryを
+  journalへ残し、OBS照会または削除に失敗した場合は次回reconcileで再試行する。
+- 開始直前preflightの`verify_prepared`が失敗した場合、snapshotが`Prepared`のまま
+  残り、直前に成功したpreviewを開始根拠として扱える余地があった。失敗時は
+  error codeに対応するphase、`Failed` operation、preview失効、safe messageへ遷移し、
+  特に`SOURCE_MISSING`は`NeedsAttention`として開始を拒否する。
+- YouTubeのチャット取得では古いUser-Agentがアクセス拒否HTMLを受け、HTML内の
+  エラーメッセージを`Parse`として扱っていた。User-Agentを更新し、既知のアクセス拒否
+  文言を`LoginRequired`へ分類する。限定公開・非公開の取得制限は認証で回避しない。
+- 初期チャット応答の`liveChatRenderer.actions`に既存コメントが含まれる場合がある。
+  旧実装は継続トークンだけを保存して初期actionを捨てていたため、初回resolve時だけ
+  初期actionを送信し、再接続時は同じbacklogを再送しない。
+- 初期actionの`timestampUsec`を絶対時刻へ変換して`received_at`へ設定する。
+  これがない履歴は接続時刻として扱われ、同じユーザーの過去コメントにも連投抑制が
+  誤適用されるため、field欠落時だけ現在時刻へfallbackする。
 
 受入更新:
 
@@ -1283,6 +1304,10 @@ Windows 11 / OBS 33.0.3の2026-12-13実測は
 - macOS displayはOBS UIで物理ディスプレイを確定し、NicoFlowのprepareと
   専用previewで非黒の実映像を確認した。`screen_capture`のtarget列挙は
   obs-websocketを2回クラッシュさせるため、今後も再実行しない。
+- 2026-12-13再検証でもOBS UIでdisplay sourceを作成・採用し、画像・コメント込みの
+  非黒合成previewを確認した。同じsourceをwindow方式へ変更し、targetを
+  「ターミナル」にしたprepareと非黒previewもPassした。wrapperは1件、itemは4件で、
+  program sceneはbase sceneのままだった。
 - camera / displayの配信中previewは最後の確認済み静止フレームを保持し、
   配信開始後も無地の黒枠へ戻らないことを確認した。
 - Windows 11 / OBS 33.0.3の限定公開配信は初回18分33秒で、独立視聴ページ、
@@ -1292,10 +1317,32 @@ Windows 11 / OBS 33.0.3の2026-12-13実測は
   drop 0、独立視聴720p、失敗通知なしの停止、元scene復帰を確認した。
 - OBS停止の`outputActive=false`反映が4秒を超えた実測に合わせ、停止確認を
   12秒まで待ち、遅延停止を回帰テストで固定した。
+- 先行したmacOSの限定公開配信は30分25秒、約6,171 kbps、drop 0で継続し、画像差し替え20回で
+  stream再開始・停止は発生しなかった。停止通知は失敗せず、待機中`00:00:00`、
+  OBS`配信開始`、元scene復帰となり、YouTube Studioは`オフライン / ストリームが終了しました`。
+  投稿コメントはStudioで表示されたが、この限定公開枠はログアウト視聴者と未認証HTTP取得へ
+  アクセス拒否を返したため、その枠のNicoFlowコメント受信と独立視聴はBlockedだった。
+- 公開YouTube Liveでは初期応答の既存コメントを取り込み、`timestampUsec`修正前の
+  `受信64 / 送信14 / フィルタ50`から、修正後は
+  `受信64 / 送信53 / フィルタ11`となった。限定公開のアクセス拒否は
+  `LoginRequired`となり、解析失敗メッセージへ誤分類されなかった。
+- 最終DMGの限定公開枠`UEGDurnfCAk`は30分18秒、約6,171 kbps、drop 0、再接続0で、
+  YouTube品質は`非常に良い`だった。画像差し替え2回でstream再開始はなく、
+  実コメント`MM`を`受信1 / 送信1 / フィルタ0 / OBS表示1`、初回6.5秒で表示した。
+  ログアウトした独立ブラウザでも限定公開バッジ、進行中の映像、ライブ時計、
+  チャットパネル、実コメントを確認し、先行枠のBlockedを解消した。停止後は元scene
+  `NicoFlow Setup - 04D2BE`、Studio`データなし`、encoder切断を確認した。
 
 未解決:
 
-- macOSの画面収録権限拒否、camera / display対象消失時の応答は未注入。
+- display / windowのsource消失と`CAPTURE_PERMISSION_REQUIRED`はfake transportで
+  注入し、`NeedsAttention`、scene不変、開始不可を確認した。macOSの実TCC権限拒否、
+  実OBSでcamera / display / window対象を削除する操作は未注入。
+- prepare後のsource消失とwrapper item消失をfake transportで注入し、開始直前
+  preflight失敗時に`NeedsAttention`、preview失効、safe message、program scene不変、
+  開始不可となることを確認した。実OBSで同じ消失を再現する操作は未実施。
+- 2026-12-13再検証環境はcamera / audio入力0件で、実カメラ、実カメラpreview、
+  実マイクmute、A-Vを再実施できず。
 - Windowsの物理camera実映像、hook可能なgame実映像。
 - group内source、実cycle拒否、OBS 31、OBS 28 / 30のv2回帰。
 - 独立した視聴者側の実音声聴取・A/V同期、8 GB Windows負荷。

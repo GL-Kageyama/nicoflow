@@ -162,7 +162,8 @@ git diff --check
 - NicoFlowが起動・所有したOBSだけを終了、非表示、再起動する。
 - ユーザー起動OBSを終了、非表示、再起動しない。
 - 常に「OBS を表示」で復旧できる状態を残す。
-- 更新、権限、終了確認などのOBSモーダルを自動操作しない。
+- 目的内のOBS設定・対象選択・確認モーダルは操作してよい。目的外の更新、
+  権限変更、終了確認などは利用者へ確認する。
 - ライブ配信中はOBSを再起動しない。
 - 配信開始とNicoFlowアプリ終了は、目的と影響を説明して事前承認を得る。
 - stream key、WebSocket password、overlay token、raw target value、
@@ -198,3 +199,59 @@ git diff --check
 - macOS app / DMGのサイズ・SHA-256・署名状態
 - 未完了、リリース可否、次に行う作業
 ```
+
+## 2026-12-13 継続実行メモ
+
+この引き継ぎは途中まで実施済み。現在の基準 HEAD は
+`c958ef46be75fdf7b27389f46878d8747c866be8c9bd24745c9fe4cfeb3fea1c` で、
+`src-tauri/src/studio/video/controller.rs`、`src-tauri/src/source/innertube.rs`、
+`src-tauri/src/source/parse.rs`、`src-tauri/src/studio/video/transport.rs`、
+受入記録、状態文書を含む未commit差分がある。commit / push はしない。
+
+完了:
+
+- 所有者OBSの起動、非表示、`OBS を表示`、通常終了。
+- 停止中OBSの再起動、新PIDでの再接続、wrapper重複なし、自動配信開始なし。
+- display / windowのprepare、画像・コメント込みの非黒合成preview。
+- video / Studio無効化後のOBS接続、待機中`00:00:00`、base scene復帰。
+- purpose変更時のstaged input kind不一致、未参照source cleanup/journal再調整、
+  開始直前preflight失敗時のsnapshot遷移を修正。
+- 限定公開配信を30分25秒、約6,171 kbps、drop 0で実施。画像差し替え20回で
+  stream再開始・停止なし。停止1回は失敗通知なし、待機中`00:00:00`、
+  OBS`配信開始`、元scene復帰、Studio`オフライン / ストリームが終了しました`。
+- Studioへ`NicoFlow 配信テスト 2026-12-13`を投稿し、チャット合計3件への反映を確認。
+- 最新DMGから限定公開`NicoFlow 30分コメントテスト 2026-12-13`
+  （`UEGDurnfCAk`）を30分18秒配信した。約6,171 kbps、drop 0、再接続0、
+  YouTube品質`非常に良い`で、画像差し替え2回でもタイマー初期化・stream再開始はなかった。
+- 実コメント`MM`（`@GL-Kageyama`）をNicoFlowが受信し、
+  `受信1 / 送信1 / フィルタ0 / OBS表示1`、初回表示遅延6.5秒を確認した。
+  ログアウトした独立ブラウザでも限定公開バッジ、進行中の映像、ライブ時計、
+  チャットパネル、実コメントを確認した。
+- 停止後はNicoFlow`待機中 / 00:00:00`、OBS`配信開始 / 00:00:00`、
+  元scene`NicoFlow Setup - 04D2BE`、YouTube Studio`データなし`と
+  encoder切断を確認した。NicoFlow PID `30254` / OBS PID `30264`を
+  `Quit NicoFlow`で終了し、プロセス残存0、検証DMGデタッチも確認した。
+- 古い`Chrome/142` User-Agent拒否とアクセス拒否HTMLのParse誤分類を修正。
+- 初期チャット応答の既存actionを捨てていた不具合を修正。公開YouTube Liveの
+  当初確認で63件、再現確認で64件を受信したが、履歴が接続時刻扱いとなり
+  連投抑制が50件へ誤適用した。
+  YouTubeの`timestampUsec`を履歴時刻として使う修正後、同じ公開Liveで
+  `受信64 / 送信53 / フィルタ11`を確認。
+- Rust 267 Pass / 0 failed / 0 ignored、Node 86 Pass、fmt / check / clippy /
+  docs / secret / diff Pass。
+- 未署名release app 24,905,712 bytes / SHA-256
+  `5f1bc676498dedb47acb446595577bd529e09ffed004f7b999322f3ed4aa401b`、
+  DMG 7,306,932 bytes / SHA-256
+  `8003892a988fcc4bd9e774eb5dad9eca5d115e1c8cfec0d71d621758b8ab9878`、
+  DMG VALID。DMG内包appのサイズとSHA-256も一致。
+
+Blocked:
+
+- 今回のmacOSはcamera / audio入力0件。実camera preview、camera overlay、
+  実microphone、mute/unmute、二重音声、A-V同期は未再試験。
+- 正式署名・公証資格情報がない。
+
+再開時は `docs/MACOS_V3_ACCEPTANCE.md` の「再開条件」に従い、実機音声入力と
+制御した発話、独立視聴者側の録音環境を用意する。先行30分25秒枠の未認証アクセス制限は
+履歴として残すが、最終30分18秒枠で限定公開映像・チャットのログアウト確認は解消済み。
+過去のmacOS PassとWindows Passを実音声・A-VのPassへ読み替えない。

@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | 実装・自動テスト完了、macOS主要経路Pass、Windows 11 / OBS 33画面・限定公開配信Partial Pass、視聴者側A/V同期Blocked |
+| 状態 | 実装・自動テスト完了、macOS display / window・30分18秒限定公開配信Partial Pass、限定公開チャット・ログアウト視聴Pass、macOS camera / 実音声Incomplete、Windows 11 / OBS 33画面・限定公開配信Partial Pass、視聴者側A/V同期Blocked |
 | 親文書 | [第3版 OBS 動画配信 要件定義](OBS_VIDEO_STREAMING.md) |
 | 詳細設計 | [第3版 OBS 動画配信 詳細設計](OBS_VIDEO_STREAMING_DETAILED_DESIGN.md) |
 | テスト計画 | [第3版 OBS 動画配信 テスト計画](OBS_VIDEO_STREAMING_TEST_PLAN.md) |
@@ -78,6 +78,36 @@ NicoFlowのprepare、wrapper cleanup、NicoFlow再起動後reconcile、限定公
 配信までPassした。
 視聴者側の独立したA/V同期確認とWindows/OBS 31は未完了だが、画像20回の実差し替えは
 最終候補でPassした。Phase 0の未実施項目をPassへ読み替えない。
+
+2026-12-13のmacOS再検証では、所有OBSの起動・非表示・`OBS を表示`・通常終了、
+停止中OBS再起動後の再接続、wrapper重複防止、video / Studio無効化をPassした。
+purpose変更時に旧`screen_capture` staged inputをカメラへ誤再利用する問題を修正し、
+kind不一致時の旧source削除に加えて、設定参照が消えた採用済みsourceのcleanupと
+journal再調整を追加し、回帰test 3件で固定した。display / windowのsource消失と
+権限要求をfake transportで検証する回帰test 2件も追加した。さらに開始直前
+`verify_prepared`失敗時にsnapshotが`Prepared`のまま残り得たため、失敗phase、
+`Failed` operation、preview失効、safe messageへ遷移するよう修正し、prepare後の
+source消失とwrapper item消失を固定する回帰test 2件を追加した。コメント取得では
+古いUser-Agentとアクセス拒否HTMLの誤分類を修正し、初期チャット応答の既存コメントを
+一度だけ取り込む回帰test 3件を追加した。初回実機では履歴が接続時刻扱いとなり
+連投抑制が50件へ誤適用されたため、YouTubeの`timestampUsec`を履歴時刻へ変換する
+回帰test 2件を追加した。Rust 267件、Node 86件がPassした。
+OBS UIで確定したdisplay sourceと、同じsourceをwindow方式へ変更した経路の双方で
+prepare、非黒preview、wrapper item 4件の重複なしをPassした。限定公開配信は30分25秒、
+約6,171 kbps、drop 0、画像差し替え20回、停止12秒待機、元scene復帰をPassした。
+公開YouTube Liveでは修正後に`受信64 / 送信53 / フィルタ11`を確認した。
+今回の実行環境はcamera / audio入力0件で、実camera preview・mute・A-VはBlocked。
+限定公開枠は未認証アクセスを拒否したため、NicoFlowの限定公開コメント受信と
+独立視聴もBlocked。
+
+最終DMGでは新しい限定公開枠`UEGDurnfCAk`を30分18秒配信し、約6,171 kbps、
+drop 0、再接続0、YouTube品質`非常に良い`を確認した。画像差し替え2回でも
+stream再開始はなく、実コメント`MM`をNicoFlowが`受信1 / 送信1 / フィルタ0 /
+OBS表示1`、初回6.5秒で反映した。ログアウトした独立ブラウザでも限定公開映像、
+ライブ時計、チャットパネル、実コメントを確認し、先行枠の限定公開コメントと
+独立視聴のBlockedを解消した。停止後は元scene`NicoFlow Setup - 04D2BE`へ復帰し、
+NicoFlow PID `30254` / OBS PID `30264`を`Quit NicoFlow`で終了、残存0を確認した。
+実音声とA/V同期は音声入力がないためBlockedである。
 
 ## 4. Phase 0: 同意文書更新と実機スパイク
 
@@ -308,7 +338,7 @@ No-Go の場合、v3 全体を実装開始せず、成立した目的だけに�
 
 ### 6.8 終了条件
 
-- [ ] macOS / Windows で camera-only または display/window の準備が Pass する。
+- [x] macOS / Windows で display / window の準備が Pass する。
 - [ ] camera overlay の追加、削除、preset 変更が Pass する。
 - [ ] v2 コメント / 画像が wrapper 上で1回だけ表示される。
 - [ ] 初回移設の同意、拒否、rollback、再起動 reconcile が Pass する。
@@ -398,8 +428,8 @@ No-Go の場合、v3 全体を実装開始せず、成立した目的だけに�
 
 - [ ] WebSocket 切断、無応答、認証要求を注入する。
 - [ ] OBS 再起動、input UUID 消失、scene item 削除を注入する。
-- [x] camera source 消失、source kind 不一致を fake transport へ注入し、`NeedsAttention`と開始不可を確認する。display / window 消失、game capture 失敗の実機注入は未実施。
-- [x] `CAPTURE_PERMISSION_REQUIRED`を fake transport へ注入し、`NeedsAttention`と開始不可を確認する。実OS権限ダイアログの拒否操作と OBS dialog 疑いの追加実機注入は未実施。
+- [x] camera source 消失、source kind 不一致、display / window source 消失を fake transport へ注入し、`NeedsAttention`、scene不変、開始不可を確認する。game capture失敗の実機注入は未実施。
+- [x] `CAPTURE_PERMISSION_REQUIRED`をcamera / display / windowへ fake transport で注入し、`NeedsAttention`、scene不変、開始不可を確認する。実OS権限ダイアログの拒否操作と OBS dialog 疑いの追加実機注入は未実施。
 - [x] 2段階のfake OBS groupを注入し、nested group内の移設対象とwrapper循環を再帰検出する。拒否時のOBS変更0件と開始不可を確認した。実OBSのgroup応答は未実施。
 - [x] settings 書込失敗、読み戻し不一致、rollback 失敗をfake transportで注入し、未採用、旧設定復元、`PREPARE_ROLLBACK_FAILED / Uncertain`を確認する。
 - [x] preview取得後のrollback失敗をfake transportで注入し、`PREPARE_ROLLBACK_FAILED / Uncertain`、apply/composition journal保持、開始不可を確認した。settings書込失敗と読み戻し不一致は未実施。
@@ -425,6 +455,7 @@ No-Go の場合、v3 全体を実装開始せず、成立した目的だけに�
 - [ ] macOS 12.5 以降 / OBS 31 / camera
 - [ ] macOS 12.5 以降 / OBS 33 / camera
 - [ ] macOS 12.5 以降 / OBS 31 / display または window
+- [x] macOS 12.5 以降 / OBS 33 / display
 - [x] macOS 12.5 以降 / OBS 33 / window
 - [ ] Windows 11 / OBS 31 / camera
 - [ ] Windows 11 / OBS 33 / camera
@@ -433,7 +464,7 @@ No-Go の場合、v3 全体を実装開始せず、成立した目的だけに�
 - [ ] Windows 11 8 GB / 720p30
 - [ ] Windows 11 8 GB / 1080p30
 
-macOS 27.0.1 / OBS 33.0.3ではcameraとdisplayの実映像、windowのprepare、
+macOS 27.0.1 / OBS 33.0.3ではcameraとdisplayの実映像、windowとdisplayのprepare、
 非黒preview、wrapper cleanup、NicoFlow / OBS再起動後の再選択とreconcile、
 管理マイクの実入力とmute、所有OBSの連動終了、video / Studio無効化までPassした。
 最終候補でも所有OBSの再起動後約5秒で再接続し、UUIDとwrapper itemを再照合した。
@@ -480,6 +511,7 @@ NicoFlow通常終了では所有OBSだけが終了し、同じ隔離設定での
 - [x] Markdown relative link check
 - [x] macOS app bundle build
 - [x] Windows package build（app / NSISを2026-12-13に生成）
+- [x] macOS release app / DMGを再生成し、サイズ、SHA-256、DMG checksum、ad-hoc署名状態を記録
 
 ### 8.6 終了条件
 
@@ -571,11 +603,28 @@ mute、preview、OBS再起動、動画無効化、Studio無効化がPassした�
 camera/game実映像、制御された実音声とA/V同期、8 GB性能、OBS 31、正常終了連動は
 BlockedのPartial Passである。
 
+2026-12-13のmacOS再検証は、staged input kind不一致と設定参照が消えた採用済み
+source cleanupの修正、回帰test 3件、display / window障害回帰test 2件、
+開始直前preflightのsnapshot遷移修正と回帰test 2件、コメントアクセス分類と
+初期コメント取り込みの回帰test 3件、`timestampUsec`変換の回帰test 2件、
+Rust 267件、Node 86件、release app / DMG、
+所有OBS復旧、OBS再起動、wrapper重複防止、video / Studio無効化、
+display / window再選択と非黒previewをPassした。先行限定公開配信は30分25秒、
+drop 0、画像差し替え20回、停止12秒待機、元scene復帰をPassした。公開YouTube Liveでは
+`受信64 / 送信53 / フィルタ11`を確認した。
+最終DMGの限定公開配信は30分18秒、drop 0、再接続0、画像差し替え2回で継続し、
+実コメント`MM`の受信とログアウト視聴者での映像・チャット表示をPassした。
+停止後は元scene、Studio`データなし`、encoder切断を確認した。
+今回の実機は入力可能なcamera / audioが0件で、実camera preview、実音声・A-Vが
+Blockedのため、macOS受け入れは**In Progress / Incomplete** とした。
+
 ## 13. 次に行う作業
 
-1. camera / display / windowの対象消失と権限拒否を安全に注入し、NeedsAttentionと
-   `OBS を表示` による復旧を確認する。
-2. 独立した視聴者側録画で映像、実音声、A/V同期、二重音声を確認する。
-3. Windows物理カメラ、ゲームhook対象、制御可能な実発話とA/V同期、OBS 31、8 GB実機、
+1. camera / audio入力を用意し、今回Blockedの実camera preview、実音声、A-Vを再試験する。
+2. fake transportで確認済みのcamera / display / window対象消失・権限要求以外に、
+   実OS権限ダイアログの拒否と実OBSでの管理対象削除を安全に再現し、
+   NeedsAttentionと`OBS を表示`による復旧を確認する。
+3. 独立した視聴者側録画で映像、実音声、A/V同期、二重音声を確認する。
+4. Windows物理カメラ、ゲームhook対象、制御可能な実発話とA/V同期、OBS 31、8 GB実機、
    正常終了連動を用意してBlocked項目を再開する。
-4. 未commit差分をレビューし、ユーザーの明示依頼後にcommit / pushする。
+5. 未commit差分をレビューし、ユーザーの明示依頼後にcommit / pushする。
