@@ -585,7 +585,7 @@ impl VideoController {
         if !entry.target.enabled {
             return Err(StudioError::Video("CAPTURE_TARGET_MISSING"));
         }
-        let property = input_kind_for(
+        let adapter = input_kind_for(
             self.config
                 .load()
                 .studio
@@ -594,8 +594,10 @@ impl VideoController {
                 .ok_or(StudioError::Video("BASE_SCENE_REQUIRED"))?,
             role,
         )
-        .and_then(|adapter| adapter.target_property)
-        .ok_or(StudioError::Video("VIDEO_TARGET_PROPERTY_MISSING"))?;
+        .ok_or(StudioError::Video("VIDEO_UNSUPPORTED"))?;
+        let property = adapter
+            .target_property
+            .ok_or(StudioError::Video("VIDEO_TARGET_PROPERTY_MISSING"))?;
         let previous = self
             .transport
             .video_input_settings(&entry.staged.input_uuid)
@@ -609,7 +611,10 @@ impl VideoController {
             .transport
             .video_input_settings(&entry.staged.input_uuid)
             .await?;
-        if json_value_at(&readback, property) != Some(&entry.target.value) {
+        let target_matches = json_value_at(&readback, property) == Some(&entry.target.value);
+        let game_mode_matches = !adapter.window_game_capture
+            || readback.get("capture_mode").and_then(Value::as_str) == Some("window");
+        if !target_matches || !game_mode_matches {
             let _ = self
                 .transport
                 .video_set_input_settings(&entry.staged.input_uuid, previous)
@@ -799,6 +804,14 @@ impl VideoController {
                 migration_accepted,
             )
             .await;
+        let result = match result {
+            Err(error)
+                if purpose == VideoPurpose::Game && error.code() == "VIDEO_PREVIEW_BLACK" =>
+            {
+                Err(StudioError::Video("GAME_CAPTURE_UNAVAILABLE"))
+            }
+            result => result,
+        };
         match result {
             Ok((wrapper, composition, preview)) => {
                 self.mutate_snapshot(|snapshot| {
@@ -830,10 +843,16 @@ impl VideoController {
             }
             Err(error) => {
                 #[cfg(debug_assertions)]
-                eprintln!(
-                    "[nicoflow] video preparation failed during OBS composition: {}",
-                    error.code()
-                );
+                match &error {
+                    StudioError::VideoProtocol(detail) => eprintln!(
+                        "[nicoflow] video preparation failed during OBS composition: {} ({detail})",
+                        error.code()
+                    ),
+                    _ => eprintln!(
+                        "[nicoflow] video preparation failed during OBS composition: {}",
+                        error.code()
+                    ),
+                }
                 let phase = prepare_error_phase(error.code());
                 let uncertain = phase == VideoPhase::Uncertain;
                 self.mutate_snapshot(|snapshot| {
@@ -1168,6 +1187,8 @@ impl VideoController {
             return Err(StudioError::Video("BASE_SCENE_NESTED_CONFLICT"));
         }
         if migration.ambiguous {
+            #[cfg(debug_assertions)]
+            eprintln!("[nicoflow] video migration marked a base scene item as ambiguous");
             return Err(StudioError::Video("AMBIGUOUS_BASE_SCENE_ITEM"));
         }
         if !migration.items.is_empty() && !migration_accepted {
@@ -1301,6 +1322,8 @@ impl VideoController {
             if self.transport.video_input(&orphan).await?.is_some()
                 && !desired_sources.iter().any(|source| source == &orphan)
             {
+                #[cfg(debug_assertions)]
+                eprintln!("[nicoflow] removing managed video input after role replacement");
                 self.transport.video_remove_input(&orphan).await?;
             }
         }
@@ -1316,10 +1339,22 @@ impl VideoController {
                     .await?;
                 items = self.transport.video_scene_items(&wrapper.uuid).await?;
             }
+            let wrapper_item_id = self
+                .transport
+                .video_create_scene_item(&wrapper.uuid, &migration.source_uuid, migration.enabled)
+                .await?;
+            self.transport
+                .video_set_scene_item_transform(
+                    &wrapper.uuid,
+                    wrapper_item_id,
+                    &migration.transform,
+                )
+                .await?;
             self.transport
                 .video_remove_scene_item(&migration.original_scene.uuid, migration.original_item_id)
                 .await?;
         }
+        items = self.transport.video_scene_items(&wrapper.uuid).await?;
 
         // The configured wrapper is exclusively managed by NicoFlow. Remove stale
         // scene-item references from previous selections without deleting their
@@ -1349,6 +1384,8 @@ impl VideoController {
             .filter(|item| item.source_uuid == base.uuid)
             .collect::<Vec<_>>();
         if base_items.len() > 1 {
+            #[cfg(debug_assertions)]
+            eprintln!("[nicoflow] wrapper contains more than one configured base scene item");
             return Err(StudioError::Video("AMBIGUOUS_BASE_SCENE_ITEM"));
         }
         let base_item_id = if let Some(item) = base_items.first() {
@@ -1361,16 +1398,7 @@ impl VideoController {
 
         let mut order = vec![base.uuid.clone()];
         for migration in migrations {
-            self.transport
-                .video_create_scene_item(&wrapper.uuid, &migration.source_uuid, migration.enabled)
-                .await?;
-            self.transport
-                .video_set_scene_item_transform(
-                    &wrapper.uuid,
-                    self.item_id_for_source(&wrapper.uuid, &migration.source_uuid)
-                        .await?,
-                    &migration.transform,
-                )
+            self.ensure_item(&wrapper.uuid, &migration.source_uuid, &items)
                 .await?;
         }
         items = self.transport.video_scene_items(&wrapper.uuid).await?;
@@ -1430,6 +1458,11 @@ impl VideoController {
             .filter(|item| item.source_uuid == source_uuid)
             .collect::<Vec<_>>();
         if matches.len() > 1 {
+            #[cfg(debug_assertions)]
+            eprintln!(
+                "[nicoflow] wrapper contains duplicate items for managed source {}",
+                &source_uuid[..source_uuid.len().min(8)]
+            );
             return Err(StudioError::Video("AMBIGUOUS_BASE_SCENE_ITEM"));
         }
         if let Some(item) = matches.first() {
@@ -1854,14 +1887,24 @@ impl VideoController {
             return Ok(());
         }
         let settings = self.transport.video_input_settings(input_uuid).await?;
-        if settings.get("enable_audio").and_then(Value::as_bool) != Some(false) {
+        if let Some(setting) = adapter.embedded_audio_setting {
+            if settings.get(setting).and_then(Value::as_bool) == Some(false) {
+                return Ok(());
+            }
             let mut next = settings;
-            set_json_value(&mut next, "enable_audio", json!(false));
+            set_json_value(&mut next, setting, json!(false));
             self.transport
                 .video_set_input_settings(input_uuid, next.clone())
                 .await?;
             let readback = self.transport.video_input_settings(input_uuid).await?;
-            if readback.get("enable_audio").and_then(Value::as_bool) != Some(false) {
+            if readback.get(setting).and_then(Value::as_bool) != Some(false) {
+                return Err(StudioError::Video("EMBEDDED_AUDIO_UNVERIFIED"));
+            }
+        } else {
+            self.transport
+                .video_set_input_mute(input_uuid, true)
+                .await?;
+            if !self.transport.video_input_mute(input_uuid).await? {
                 return Err(StudioError::Video("EMBEDDED_AUDIO_UNVERIFIED"));
             }
         }
@@ -2029,22 +2072,7 @@ impl VideoController {
         composition: &VideoCompositionJournal,
         wrapper: &ObsSceneRef,
     ) -> Result<(), StudioError> {
-        if apply.created_wrapper {
-            if self.transport.video_scene(&wrapper.uuid).await?.is_some() {
-                self.transport.video_remove_scene(&wrapper.uuid).await?;
-            }
-            return Ok(());
-        }
         for item in &composition.scene_items {
-            let wrapper_items = self.transport.video_scene_items(&wrapper.uuid).await?;
-            for existing in wrapper_items
-                .into_iter()
-                .filter(|existing| existing.source_uuid == item.source_uuid)
-            {
-                self.transport
-                    .video_remove_scene_item(&wrapper.uuid, existing.item_id)
-                    .await?;
-            }
             let original_items = self
                 .transport
                 .video_scene_items(&item.original_scene.uuid)
@@ -2076,6 +2104,18 @@ impl VideoController {
                     )
                     .await?;
             }
+            let wrapper_items = self.transport.video_scene_items(&wrapper.uuid).await?;
+            for existing in wrapper_items
+                .into_iter()
+                .filter(|existing| existing.source_uuid == item.source_uuid)
+            {
+                self.transport
+                    .video_remove_scene_item(&wrapper.uuid, existing.item_id)
+                    .await?;
+            }
+        }
+        if apply.created_wrapper && self.transport.video_scene(&wrapper.uuid).await?.is_some() {
+            self.transport.video_remove_scene(&wrapper.uuid).await?;
         }
         Ok(())
     }
@@ -2145,31 +2185,23 @@ impl VideoController {
             .ok_or(StudioError::Video("BASE_SCENE_REQUIRED"))?;
         if let Some(composition) = composition {
             for item in &composition.scene_items {
-                if let Some(wrapper_item) = self
+                let wrapper = composition
+                    .wrapper_scene
+                    .as_ref()
+                    .ok_or(StudioError::Video("VIDEO_NOT_PREPARED"))?;
+                let wrapper_item = self
                     .transport
-                    .video_scene_items(
-                        composition
-                            .wrapper_scene
-                            .as_ref()
-                            .ok_or(StudioError::Video("VIDEO_NOT_PREPARED"))?
-                            .uuid
-                            .as_str(),
-                    )
+                    .video_scene_items(&wrapper.uuid)
                     .await?
                     .into_iter()
-                    .find(|existing| existing.source_uuid == item.source_uuid)
-                {
+                    .find(|existing| existing.source_uuid == item.source_uuid);
+                let transform = if let Some(wrapper_item) = &wrapper_item {
                     self.transport
-                        .video_remove_scene_item(
-                            &composition
-                                .wrapper_scene
-                                .as_ref()
-                                .ok_or(StudioError::Video("VIDEO_NOT_PREPARED"))?
-                                .uuid,
-                            wrapper_item.item_id,
-                        )
-                        .await?;
-                }
+                        .video_scene_item_transform(&wrapper.uuid, wrapper_item.item_id)
+                        .await?
+                } else {
+                    item.transform.clone()
+                };
                 let original_items = self
                     .transport
                     .video_scene_items(&item.original_scene.uuid)
@@ -2190,7 +2222,7 @@ impl VideoController {
                         .video_set_scene_item_transform(
                             &item.original_scene.uuid,
                             item_id,
-                            &item.transform,
+                            &transform,
                         )
                         .await?;
                     self.transport
@@ -2199,6 +2231,11 @@ impl VideoController {
                             item_id,
                             item.original_index,
                         )
+                        .await?;
+                }
+                if let Some(wrapper_item) = wrapper_item {
+                    self.transport
+                        .video_remove_scene_item(&wrapper.uuid, wrapper_item.item_id)
                         .await?;
                 }
             }
@@ -2215,27 +2252,73 @@ impl VideoController {
             });
         if let Some(wrapper_uuid) = wrapper_uuid {
             let inputs = self.transport.video_list_inputs().await?;
-            let image_sources = self
+            let mut sources = self
                 .config
                 .load()
                 .studio
                 .image_slots
                 .iter()
-                .filter_map(|slot| slot.source_uuid.clone())
+                .filter_map(|slot| {
+                    if let Some(uuid) = &slot.source_uuid {
+                        return Some(uuid.clone());
+                    }
+                    let matches = inputs
+                        .iter()
+                        .filter(|input| {
+                            input.name == slot.source_name && input.kind == "image_source"
+                        })
+                        .collect::<Vec<_>>();
+                    (matches.len() == 1).then(|| matches[0].uuid.clone())
+                })
                 .collect::<Vec<_>>();
-            for source_uuid in image_sources {
-                if let Some(wrapper_item) = self
+            let comment_name = self.config.load().obs.source_name.clone();
+            let comments = inputs
+                .iter()
+                .filter(|input| input.name == comment_name && input.kind == "browser_source")
+                .collect::<Vec<_>>();
+            if comments.len() == 1 {
+                sources.push(comments[0].uuid.clone());
+            }
+            sources.dedup();
+            for source_uuid in sources {
+                if composition.is_some_and(|journal| {
+                    journal
+                        .scene_items
+                        .iter()
+                        .any(|item| item.source_uuid == source_uuid)
+                }) {
+                    continue;
+                }
+                let wrapper_items = self.transport.video_scene_items(wrapper_uuid).await?;
+                let Some(wrapper_item) = wrapper_items
+                    .iter()
+                    .find(|item| item.source_uuid == source_uuid)
+                else {
+                    continue;
+                };
+                let transform = self
                     .transport
-                    .video_scene_items(wrapper_uuid)
-                    .await?
-                    .into_iter()
+                    .video_scene_item_transform(wrapper_uuid, wrapper_item.item_id)
+                    .await?;
+                let base_items = self.transport.video_scene_items(&base.uuid).await?;
+                let base_item_id = if let Some(item) = base_items
+                    .iter()
                     .find(|item| item.source_uuid == source_uuid)
                 {
+                    item.item_id
+                } else {
                     self.transport
-                        .video_remove_scene_item(wrapper_uuid, wrapper_item.item_id)
-                        .await?;
-                }
-                self.ensure_item(&base.uuid, &source_uuid, &inputs_to_scene_items(&inputs))
+                        .video_create_scene_item(&base.uuid, &source_uuid, wrapper_item.enabled)
+                        .await?
+                };
+                self.transport
+                    .video_set_scene_item_transform(&base.uuid, base_item_id, &transform)
+                    .await?;
+                self.transport
+                    .video_set_scene_item_index(&base.uuid, base_item_id, base_items.len() as i64)
+                    .await?;
+                self.transport
+                    .video_remove_scene_item(wrapper_uuid, wrapper_item.item_id)
                     .await?;
             }
         }
@@ -2329,6 +2412,8 @@ impl VideoController {
                     .await?
                     .is_some()
             {
+                #[cfg(debug_assertions)]
+                eprintln!("[nicoflow] removing expired unadopted staged video input");
                 self.transport
                     .video_remove_input(&staged.input_uuid)
                     .await?;
@@ -2358,15 +2443,7 @@ impl VideoController {
             .transport
             .video_input_default_settings(adapter.kind)
             .await?;
-        if settings.is_null() {
-            settings = json!({});
-        }
-        if adapter.disable_embedded_audio {
-            set_json_value(&mut settings, "enable_audio", json!(false));
-        }
-        if adapter.hide_obs {
-            set_json_value(&mut settings, "hide_obs", json!(true));
-        }
+        adapter.apply_safe_settings(&mut settings);
         let created = self
             .transport
             .video_create_input(&staging.uuid, &name, adapter.kind, settings)
@@ -2452,7 +2529,11 @@ impl VideoController {
                 continue;
             }
             let cleanup = match self.transport.video_input(&entry.input_uuid).await {
-                Ok(Some(_)) => self.transport.video_remove_input(&entry.input_uuid).await,
+                Ok(Some(_)) => {
+                    #[cfg(debug_assertions)]
+                    eprintln!("[nicoflow] reconciling unadopted staged video input");
+                    self.transport.video_remove_input(&entry.input_uuid).await
+                }
                 Ok(None) => Ok(()),
                 Err(error) => Err(error),
             };
@@ -2777,23 +2858,6 @@ fn format_field_errors(errors: &[crate::config::FieldError]) -> String {
         .join("; ")
 }
 
-fn inputs_to_scene_items(inputs: &[VideoInputInfo]) -> Vec<VideoSceneItem> {
-    inputs
-        .iter()
-        .enumerate()
-        .map(|(index, input)| VideoSceneItem {
-            item_id: index as i64,
-            index: index as i64,
-            source_uuid: input.uuid.clone(),
-            source_name: input.name.clone(),
-            source_type: input.kind.clone(),
-            input_kind: Some(input.kind.clone()),
-            enabled: true,
-            is_group: false,
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2811,6 +2875,12 @@ mod tests {
     const PRIMARY_UUID: &str = "00000000-0000-4000-8000-000000000001";
     const IMAGE_UUID: &str = "00000000-0000-4000-8000-000000000002";
     const MICROPHONE_UUID: &str = "00000000-0000-4000-8000-000000000004";
+
+    fn microphone_kind() -> &'static str {
+        input_kind_for(VideoPurpose::Camera, VideoSourceRole::Microphone)
+            .expect("microphone adapter")
+            .kind
+    }
 
     fn test_video_config(purpose: VideoPurpose) -> Config {
         let kind =
@@ -3036,6 +3106,28 @@ mod tests {
         assert!(suffix
             .chars()
             .all(|value| value.is_ascii_uppercase() || value.is_ascii_digit()));
+    }
+
+    #[tokio::test]
+    async fn windows_camera_embedded_audio_is_muted_with_readback() {
+        if !cfg!(target_os = "windows") {
+            return;
+        }
+        let harness = connected_harness(VideoPurpose::Camera).await;
+        let adapter =
+            input_kind_for(VideoPurpose::Camera, VideoSourceRole::Primary).expect("adapter");
+
+        harness
+            .controller
+            .verify_embedded_audio(PRIMARY_UUID, adapter)
+            .await
+            .expect("Windows camera audio should be disabled by muting its managed source");
+
+        assert!(harness
+            .transport
+            .video_input_mute(PRIMARY_UUID)
+            .await
+            .expect("mute readback"));
     }
 
     #[test]
@@ -3500,6 +3592,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn game_capture_black_frame_reports_unavailable_without_fallback() {
+        if !cfg!(target_os = "windows") {
+            return;
+        }
+        let harness = connected_harness(VideoPurpose::Game).await;
+        harness
+            .transport
+            .set_screenshot_data_url(test_screenshot_data_url([0, 0, 0]))
+            .await;
+
+        let error = harness
+            .controller
+            .prepare(false, false)
+            .await
+            .expect_err("a black game capture must not be accepted");
+        assert_eq!(error.code(), "GAME_CAPTURE_UNAVAILABLE");
+        assert!(error.safe_message().contains("ウィンドウ"));
+        let snapshot = harness.controller.snapshot();
+        assert_eq!(snapshot.phase, VideoPhase::NeedsAttention);
+        assert_eq!(snapshot.previewed_revision, None);
+
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
     async fn preview_capture_failure_rolls_back_wrapper_and_blocks_start() {
         let harness = connected_harness(VideoPurpose::Camera).await;
         harness
@@ -3604,7 +3721,7 @@ mod tests {
             .add_existing_input(
                 MICROPHONE_UUID,
                 "NicoFlow Microphone",
-                "coreaudio_input_capture",
+                microphone_kind(),
                 json!({"device_id": "managed-device"}),
             )
             .await;
@@ -3659,7 +3776,7 @@ mod tests {
             .add_existing_input(
                 MICROPHONE_UUID,
                 "NicoFlow Microphone",
-                "coreaudio_input_capture",
+                microphone_kind(),
                 json!({"device_id": "managed-device"}),
             )
             .await;
@@ -4124,6 +4241,31 @@ mod tests {
         );
 
         harness
+            .transport
+            .set_screenshot_data_url(test_screenshot_data_url([0, 0, 0]))
+            .await;
+        let error = harness
+            .controller
+            .prepare(false, true)
+            .await
+            .expect_err("black preview must roll back the migration");
+        assert_eq!(error.code(), "VIDEO_PREVIEW_BLACK");
+        assert!(harness.config.load().studio.video.wrapper_scene.is_none());
+        assert_eq!(
+            harness
+                .transport
+                .video_scene_items(BASE_SCENE_UUID)
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
+
+        harness
+            .transport
+            .set_screenshot_data_url(test_screenshot_data_url([64, 128, 192]))
+            .await;
+        harness
             .controller
             .prepare(false, true)
             .await
@@ -4190,6 +4332,101 @@ mod tests {
                 .count(),
             1
         );
+        assert_eq!(
+            harness.config.load().studio.image_slots[0].scene_name,
+            "User Scene"
+        );
+        cleanup(&harness);
+    }
+
+    #[tokio::test]
+    async fn disable_restores_overlay_sources_without_a_composition_journal() {
+        let mut config = test_video_config(VideoPurpose::Camera);
+        config.studio.video.wrapper_scene = Some(ObsSceneRef {
+            uuid: "00000000-0000-4000-8000-000000000020".into(),
+            name: "NicoFlow Studio".into(),
+        });
+        config.studio.image_slots = vec![ImageSlotConfig {
+            id: "slot-image".into(),
+            label: "Main".into(),
+            source_name: "NicoFlow Image".into(),
+            source_uuid: None,
+            scene_name: "NicoFlow Studio".into(),
+            mode: ImageSlotMode::Managed,
+            fit: ImageFit::Contain,
+            manage_transform: true,
+            current_asset_id: None,
+            transform_snapshot: None,
+        }];
+        let harness = video_harness(config).await;
+        harness
+            .transport
+            .add_existing_scene("00000000-0000-4000-8000-000000000020", "NicoFlow Studio")
+            .await;
+        harness
+            .transport
+            .add_existing_input(IMAGE_UUID, "NicoFlow Image", "image_source", json!({}))
+            .await;
+        harness
+            .transport
+            .add_existing_input("input-comment", "NicoFlow", "browser_source", json!({}))
+            .await;
+        for (id, uuid, name, kind) in [
+            (31, IMAGE_UUID, "NicoFlow Image", "image_source"),
+            (32, "input-comment", "NicoFlow", "browser_source"),
+        ] {
+            harness
+                .transport
+                .add_existing_scene_item(
+                    "00000000-0000-4000-8000-000000000020",
+                    VideoSceneItem {
+                        item_id: id,
+                        index: id,
+                        source_uuid: uuid.into(),
+                        source_name: name.into(),
+                        source_type: kind.into(),
+                        input_kind: Some(kind.into()),
+                        enabled: true,
+                        is_group: false,
+                    },
+                )
+                .await;
+        }
+        harness
+            .controller
+            .state
+            .lock()
+            .snapshot
+            .composition
+            .prepared = true;
+
+        harness
+            .controller
+            .restore_v2_inner(None)
+            .await
+            .expect("restore v2");
+
+        let base_items = harness
+            .transport
+            .video_scene_items(BASE_SCENE_UUID)
+            .await
+            .unwrap();
+        assert!(base_items.iter().any(|item| item.source_uuid == IMAGE_UUID));
+        assert!(base_items
+            .iter()
+            .any(|item| item.source_uuid == "input-comment"));
+        let wrapper_items = harness
+            .transport
+            .video_scene_items("00000000-0000-4000-8000-000000000020")
+            .await
+            .unwrap();
+        assert!(wrapper_items
+            .iter()
+            .all(|item| item.source_uuid != IMAGE_UUID));
+        assert!(wrapper_items
+            .iter()
+            .all(|item| item.source_uuid != "input-comment"));
+        assert!(!harness.config.load().studio.video.enabled);
         assert_eq!(
             harness.config.load().studio.image_slots[0].scene_name,
             "User Scene"
@@ -4365,7 +4602,7 @@ mod tests {
             .add_existing_input(
                 MICROPHONE_UUID,
                 "NicoFlow Microphone",
-                "coreaudio_input_capture",
+                microphone_kind(),
                 json!({"device_id": "device"}),
             )
             .await;
@@ -4404,7 +4641,7 @@ mod tests {
             .add_existing_input(
                 MICROPHONE_UUID,
                 "NicoFlow Microphone",
-                "coreaudio_input_capture",
+                microphone_kind(),
                 json!({"device_id": "device"}),
             )
             .await;
@@ -4413,7 +4650,7 @@ mod tests {
             .add_existing_input(
                 "unrelated-microphone",
                 "Existing Microphone",
-                "coreaudio_input_capture",
+                microphone_kind(),
                 json!({"device_id": "device"}),
             )
             .await;
@@ -4430,8 +4667,8 @@ mod tests {
                     index: 0,
                     source_uuid: "unrelated-microphone".into(),
                     source_name: "Existing Microphone".into(),
-                    source_type: "coreaudio_input_capture".into(),
-                    input_kind: Some("coreaudio_input_capture".into()),
+                    source_type: microphone_kind().into(),
+                    input_kind: Some(microphone_kind().into()),
                     enabled: true,
                     is_group: false,
                 },
@@ -4471,7 +4708,7 @@ mod tests {
             .add_existing_input(
                 MICROPHONE_UUID,
                 "NicoFlow Microphone",
-                "coreaudio_input_capture",
+                microphone_kind(),
                 json!({"device_id": "device"}),
             )
             .await;
@@ -4480,7 +4717,7 @@ mod tests {
             .add_existing_input(
                 "global-microphone",
                 "Global Microphone",
-                "coreaudio_input_capture",
+                microphone_kind(),
                 json!({"device_id": "device"}),
             )
             .await;
@@ -4519,7 +4756,7 @@ mod tests {
             .add_existing_input(
                 MICROPHONE_UUID,
                 "NicoFlow Microphone",
-                "coreaudio_input_capture",
+                microphone_kind(),
                 json!({"device_id": "device"}),
             )
             .await;
@@ -4528,7 +4765,7 @@ mod tests {
             .add_existing_input(
                 "base-microphone",
                 "Existing Microphone",
-                "coreaudio_input_capture",
+                microphone_kind(),
                 json!({"device_id": "device"}),
             )
             .await;
@@ -4541,8 +4778,8 @@ mod tests {
                     index: 0,
                     source_uuid: "base-microphone".into(),
                     source_name: "Existing Microphone".into(),
-                    source_type: "coreaudio_input_capture".into(),
-                    input_kind: Some("coreaudio_input_capture".into()),
+                    source_type: microphone_kind().into(),
+                    input_kind: Some(microphone_kind().into()),
                     enabled: true,
                     is_group: false,
                 },

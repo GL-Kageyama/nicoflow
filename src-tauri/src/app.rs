@@ -151,11 +151,12 @@ fn setup(
         let mut overlay_sync = StudioOverlaySync::new(auto_obs_setup);
         while let Ok(event) = events.recv().await {
             let sync_overlay = overlay_sync.observe(&event.snapshot);
+            let overlay_scene = overlay_scene_for(&event.snapshot);
             let _ = studio_handle.emit("studio://state", event);
             if sync_overlay {
                 let obs = studio_state.obs.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(error) = obs.ensure().await {
+                    if let Err(error) = obs.ensure_in_scene(overlay_scene).await {
                         tracing::info!(%error, "OBS overlay source synchronization failed");
                     }
                 });
@@ -276,6 +277,19 @@ fn build_tray(app: &mut App) -> tauri::Result<()> {
     Ok(())
 }
 
+fn overlay_scene_for(snapshot: &StudioSnapshot) -> Option<String> {
+    if !snapshot.config.video.enabled {
+        return None;
+    }
+    snapshot
+        .video
+        .composition
+        .wrapper_scene
+        .as_ref()
+        .or(snapshot.config.video.wrapper_scene.as_ref())
+        .map(|scene| scene.name.clone())
+}
+
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.show();
@@ -339,5 +353,33 @@ mod tests {
         let mut sync = StudioOverlaySync::new(true);
 
         assert!(!sync.observe(&snapshot(false, ObsConnectionPhase::Ready)));
+    }
+
+    #[test]
+    fn prepared_video_limits_overlay_sync_to_the_wrapper_scene() {
+        let mut snapshot = snapshot(true, ObsConnectionPhase::Ready);
+        snapshot.config.video.enabled = true;
+        snapshot.config.video.wrapper_scene = Some(crate::config::ObsSceneRef {
+            uuid: "wrapper".into(),
+            name: "NicoFlow Studio - TEST".into(),
+        });
+        snapshot.video.composition.prepared = true;
+        snapshot.video.composition.wrapper_scene = Some(crate::config::ObsSceneRef {
+            uuid: "wrapper".into(),
+            name: "NicoFlow Studio - TEST".into(),
+        });
+
+        assert_eq!(
+            overlay_scene_for(&snapshot).as_deref(),
+            Some("NicoFlow Studio - TEST")
+        );
+
+        snapshot.video.composition.prepared = false;
+        assert_eq!(
+            overlay_scene_for(&snapshot).as_deref(),
+            Some("NicoFlow Studio - TEST")
+        );
+        snapshot.config.video.enabled = false;
+        assert_eq!(overlay_scene_for(&snapshot), None);
     }
 }

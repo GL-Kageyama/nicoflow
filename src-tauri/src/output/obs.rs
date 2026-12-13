@@ -116,7 +116,21 @@ impl ObsOutput {
         *self.url.lock().await = url;
     }
 
+    pub async fn ensure_in_scene(
+        &self,
+        scene_override: Option<String>,
+    ) -> Result<EnsureResult, OutputError> {
+        self.ensure_inner_with_scene(scene_override).await
+    }
+
     pub async fn ensure_inner(&self) -> Result<EnsureResult, OutputError> {
+        self.ensure_inner_with_scene(None).await
+    }
+
+    async fn ensure_inner_with_scene(
+        &self,
+        scene_override: Option<String>,
+    ) -> Result<EnsureResult, OutputError> {
         let target_url = self.url.lock().await.clone();
         self.transport.prepare().await?;
         {
@@ -124,7 +138,10 @@ impl ObsOutput {
             *state = ObsState::Authenticated;
         }
 
-        let scene = self.transport.current_scene().await?;
+        let scene = match scene_override {
+            Some(scene) => scene,
+            None => self.transport.current_scene().await?,
+        };
         let (width, height) = self.transport.canvas_size().await?;
         let source_name = self.cfg.source_name.clone();
         let existing = self.transport.browser_source_names().await?;
@@ -890,6 +907,27 @@ mod tests {
             output.state().await,
             ObsState::Ready { item_id: 10, .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn ensure_can_target_the_prepared_video_wrapper_scene() {
+        let transport = Arc::new(MockTransport::new(MockState::default()));
+        let output = output(&transport);
+        let result = output
+            .ensure_in_scene(Some("NicoFlow Studio - TEST".into()))
+            .await
+            .expect("ensure in wrapper");
+
+        assert_eq!(result.scene, "NicoFlow Studio - TEST");
+        assert_eq!(
+            transport.operations(),
+            vec![
+                Operation::CreateSource,
+                Operation::SetIndex(1),
+                Operation::SetTransform,
+                Operation::SetEnabled(true),
+            ]
+        );
     }
 
     #[tokio::test]

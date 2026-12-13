@@ -184,6 +184,9 @@ fn video_safe_message(code: &str) -> &'static str {
         "VIDEO_PREVIEW_BLACK" => {
             "映像プレビューが黒画面です。OBS を表示して対象映像と表示状態を確認してください。"
         }
+        "GAME_CAPTURE_UNAVAILABLE" => {
+            "ゲーム画面を取得できません。「ウィンドウ」または「画面」を選んでください。"
+        }
         "PREVIEW_REQUIRED" | "VIDEO_NOT_PREPARED" => {
             "配信前に映像プレビューと準備を完了してください。"
         }

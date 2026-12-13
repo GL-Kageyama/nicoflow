@@ -1,2 +1,2 @@
-current: M6 完了 / tag m6
-直近メモ: OBS Hidden StudioはmacOS Phase 1〜5 Pass。Windows 11 / OBS 28.1.2・30.2.3・31.1.2・33.0.3で正常経路、所有OBS、実OBS再起動、限定公開34分43秒、20回差し替え、DPI 100/125/150/175%、UNCパスを確認。WindowsのOBSは`1920×1080 / 30fps`を初期推奨とし、60fpsでエンコーダー負荷警告を確認。配信tray終了E2E、OBS 29/32、Windows 10、DPI 200%、音声入り配信、署名・更新はBlocked。
+current: OBS動画配信v3 Windows 11実配信 Pass（対象限定）/ Incomplete
+直近メモ: Windows 11 22631 / OBS 33.0.3で画面+WASAPIマイクの限定公開配信を初回18分33秒、修正版32分00秒実施。初回で実コメント19件、画像差し替え20回、音声mute/unmuteと89.89kbps、drop 0を確認。初回1080p/10MbpsでYouTube品質Poor、停止反映が4秒を超えUIが失敗表示する不具合を検出し、停止確認を12秒へ延長、OBSを720p/30fps/6Mbpsへ変更。再ビルド版を新規限定公開枠で32分00秒配信し、`Excellent`、drop 0、独立視聴720p、失敗通知なしの停止、00:00:00、元scene復帰、YouTube `Offline / Stream Finished`を確認。Rust 242 Pass / 1 ignored、Node 86 Pass、fmt/check/clippy/docs/diff Pass。詳細は`docs/WINDOWS_11_V3_ACCEPTANCE.md`。物理カメラ・ゲーム実映像・制御された実発話/A-V同期・OBS 31・8 GB・正常終了連動はBlocked。既存Windows Hidden Studioの34分43秒、OBS 28/30/31/33、DPI 100/125/150/175%、UNCパス結果は維持する。

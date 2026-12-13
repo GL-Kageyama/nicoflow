@@ -2,14 +2,15 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Phase 1〜3実装・自動テスト完了、macOS camera/display/window/音声/OBS再起動/30分配信Pass、視聴者側同期Blocked、WindowsはDeferred |
+| 状態 | 実装・自動テスト完了、macOS主要経路Pass、Windows 11 / OBS 33画面・限定公開配信Partial Pass、視聴者側A/V同期Blocked |
 | 親文書 | [第3版 OBS 動画配信 要件定義](OBS_VIDEO_STREAMING.md) |
 | 詳細設計 | [第3版 OBS 動画配信 詳細設計](OBS_VIDEO_STREAMING_DETAILED_DESIGN.md) |
 | テスト計画 | [第3版 OBS 動画配信 テスト計画](OBS_VIDEO_STREAMING_TEST_PLAN.md) |
 | 既存実装計画 | [OBS Hidden Studio 実装計画](OBS_HIDDEN_STUDIO_IMPLEMENTATION_PLAN.md) |
+| Windows受入 | [Windows 11 実機受け入れ記録](WINDOWS_11_V3_ACCEPTANCE.md) |
 | 対象ブランチ | `codex/obs-video-streaming-v3` |
 | 基準 commit | `9af4cbffe5b2ec31df04b5843d7690a0f04c2ec289e906db818ae95272cd10f1` |
-| 最終更新 | 2026-12-12 |
+| 最終更新 | 2026-12-13 |
 
 ## 1. 目的と進め方
 
@@ -383,8 +384,9 @@ No-Go の場合、v3 全体を実装開始せず、成立した目的だけに�
 
 - [ ] macOS でカメラ + mic の準備、開始、停止、mute が Pass する。
 - [ ] Windows 11 でカメラ + mic の準備、開始、停止、mute が Pass する。
-- [ ] macOS / Windows で画面または window + optional camera overlay が Pass する。
-- [ ] 元 scene への復帰と利用者変更時の非復帰が Pass する。
+- [x] Windows 11で画面 + micのprepare、限定公開開始、mute / unmute、停止を確認する。
+- [x] Windows 11で画面 + camera overlayなしのprepare、preview、限定公開配信を確認する。
+- [x] Windows 11で停止後の元scene復帰を確認する。利用者変更時の非復帰は自動testのみ。
 - [x] 配信中の映像構成ボタンが無効で、画像差し替えと停止は動作する。
 - [ ] 配信中の video disable 要求が scene を変えず、停止後に v2 構成へ戻る。
 - [x] preview revision が古い状態で開始できない。
@@ -477,7 +479,7 @@ NicoFlow通常終了では所有OBSだけが終了し、同じ隔離設定での
 - [x] secret sentinel scan
 - [x] Markdown relative link check
 - [x] macOS app bundle build
-- [ ] Windows package build
+- [x] Windows package build（app / NSISを2026-12-13に生成）
 
 ### 8.6 終了条件
 
@@ -560,12 +562,20 @@ NicoFlow通常終了では所有OBSだけが終了し、同じ隔離設定での
 現時点は **Partial Pass / Incomplete** である。品質ゲート、macOSのcamera /
 display / window経路、管理マイク、OBS/NicoFlow再起動、限定公開30分超はPassした。
 独立した視聴者側A/V同期と一部の障害注入が未完了のため、
-第3版全体をリリース可とは判定しない。WindowsはDeferredである。
+第3版全体をリリース可とは判定しない。Windows 11 / OBS 33.0.3は画面・ウィンドウ、
+mute、preview、OBS再起動、動画無効化、Studio無効化がPassした。限定公開配信は
+初回に18分33秒・独立視聴・実コメント・画像差し替え20回を確認し、
+初回1080p / 10 Mbpsの品質警告と停止確認4秒超過を検出した。720p / 6 Mbpsと
+12秒停止確認へ修正したrelease appの新規配信枠では32分00秒・`Excellent`・drop 0、
+独立視聴720p、失敗通知なしの停止、元scene復帰を確認した。
+camera/game実映像、制御された実音声とA/V同期、8 GB性能、OBS 31、正常終了連動は
+BlockedのPartial Passである。
 
 ## 13. 次に行う作業
 
 1. camera / display / windowの対象消失と権限拒否を安全に注入し、NeedsAttentionと
    `OBS を表示` による復旧を確認する。
 2. 独立した視聴者側録画で映像、実音声、A/V同期、二重音声を確認する。
-3. Windows 11 / OBS 31 / 33 / 8 GB負荷をDeferred項目として実施する。
+3. Windows物理カメラ、ゲームhook対象、制御可能な実発話とA/V同期、OBS 31、8 GB実機、
+   正常終了連動を用意してBlocked項目を再開する。
 4. 未commit差分をレビューし、ユーザーの明示依頼後にcommit / pushする。

@@ -40,6 +40,9 @@ const WINDOW_ATTENTION_MESSAGE: &str =
     "OBS 側で更新確認または権限ダイアログが表示されている可能性があります。OBS を表示して確認してください。";
 const RECONNECT_ATTENTION_MESSAGE: &str =
     "OBS の準備に時間がかかっています。OBS を表示して状態を確認してください。ダイアログは自動操作しません。";
+// OBS can take several seconds to finish tearing down the RTMP connection,
+// especially while its window is minimized or the encoder is under load.
+const STOP_STREAM_CONFIRM_TIMEOUT: Duration = Duration::from_secs(12);
 
 struct AtomicFlagGuard<'a>(&'a AtomicBool);
 
@@ -526,7 +529,7 @@ impl StudioController {
             self.publish_stream(StreamPhase::Error, Some(error.safe_message().into()));
             return Err(error);
         }
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+        let deadline = tokio::time::Instant::now() + STOP_STREAM_CONFIRM_TIMEOUT;
         while tokio::time::Instant::now() < deadline {
             if let Ok(status) = self.transport.stream_status().await {
                 if !status.active {
@@ -3465,6 +3468,27 @@ mod tests {
             .expect("stream stop");
         apply.await.expect("apply join").expect("apply completes");
 
+        assert!(!mock.stream_status().await.expect("stream status").active);
+        assert_eq!(mock.stop_calls().await, 1);
+        let _ = std::fs::remove_dir_all(images.root());
+    }
+
+    #[tokio::test]
+    async fn stream_stop_waits_for_delayed_obs_inactive_status() {
+        let (controller, mock, images) = harness().await;
+        controller
+            .connect_and_sync()
+            .await
+            .expect("initial connect");
+        controller.start_event_loop().await.expect("event loop");
+        wait_for_subscriber(&mock).await;
+        mock.set_stream_active(true).await;
+        wait_for_stream_phase(&controller, StreamPhase::Live).await;
+        mock.set_stop_delay(Duration::from_millis(250)).await;
+
+        let snapshot = controller.stop_stream().await.expect("delayed stop");
+
+        assert_eq!(snapshot.stream.phase, StreamPhase::Idle);
         assert!(!mock.stream_status().await.expect("stream status").active);
         assert_eq!(mock.stop_calls().await, 1);
         let _ = std::fs::remove_dir_all(images.root());

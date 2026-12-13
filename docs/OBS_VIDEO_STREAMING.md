@@ -2,11 +2,11 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Draft 2.9（Phase 1〜3実装・自動テスト・macOS camera/display/window/音声/OBS再起動/30分配信/UI preview描画Pass、視聴者側同期Blocked、Windows Deferred） |
+| 状態 | Draft 2.11（実装・自動テスト・macOS主要経路Pass、Windows 11 / OBS 33画面・限定公開配信Partial Pass、視聴者側A/V同期Blocked） |
 | 対象ブランチ | `codex/obs-video-streaming-v3` |
 | 基準 commit | `9af4cbffe5b2ec31df04b5843d7690a0f04c2ec289e906db818ae95272cd10f1` |
 | 対象バージョン | 第3版 MVP |
-| 最終更新 | 2026-12-12 |
+| 最終更新 | 2026-12-13 |
 | 動画対応 OS | macOS 12.5 以降、Windows 11 |
 | 動画対応 OBS | OBS Studio 31 / 33 |
 | 既存機能 | macOS 12 以降、Windows 10 1809 以降、OBS 28 以降を維持 |
@@ -19,6 +19,7 @@
 - [第3版 詳細設計](OBS_VIDEO_STREAMING_DETAILED_DESIGN.md)
 - [第3版 実装計画](OBS_VIDEO_STREAMING_IMPLEMENTATION_PLAN.md)
 - [第3版 テスト計画](OBS_VIDEO_STREAMING_TEST_PLAN.md)
+- [Windows 11 実機受け入れ記録](WINDOWS_11_V3_ACCEPTANCE.md)
 
 ## 1. 目的
 
@@ -165,6 +166,16 @@
 実機または限定公開配信を実施できない項目は Pass とせず、Blocked として
 理由、必要機材、再開条件を記録する。
 
+2026-12-13時点のWindows 11 / OBS 33.0.3結果は
+[Windows 11 実機受け入れ記録](WINDOWS_11_V3_ACCEPTANCE.md) に分離して記録する。
+画面・ウィンドウ、catalog、mute、preview、画像差し替え、OBS再起動、動画無効化、
+Studio無効化はPassした。限定公開配信は初回18分33秒で実コメント19件・
+画像差し替え20回を確認し、修正版は新しい枠で32分00秒、720p / 6 Mbps、
+`Excellent`、drop 0、独立視聴、失敗通知なしの停止をPassした。
+物理カメラ・ゲーム映像、制御された実発話と視聴者側A/V同期、
+8 GB性能、OBS 31、正常終了連動はBlockedである。macOSのPass/BlockedをWindowsへ
+読み替えない。
+
 ### 8.1 カメラ配信
 
 - macOS 12.5 以降と Windows 11 で、OBS 未起動から NicoFlow が OBS を起動する。
@@ -203,6 +214,13 @@
 - 継続的なドロップ増加、配信停止、音声二重化、A/Vの恒常的ずれがない。
 - ストリームキー、WebSocket パスワード、overlay token、対象ウィンドウ名、フルパスが
   画面、ログ、成果物へ漏えいしない。
+
+2026-12-13のWindows 11 / OBS 33.0.3実測では、初回の限定公開配信が18分33秒成立し、
+独立視聴、実コメント19件、音声送信、配信中の画像差し替え20回を確認した。
+初回1080p / 10 MbpsではYouTube品質警告、停止確認では4秒超の遅延があった。
+停止待機を12秒へ修正し、OBS設定を720p / 6 Mbpsへ下げた修正版を新しい枠で
+32分00秒再配信し、`Excellent`、drop 0、独立視聴720p、失敗通知なしの停止、
+元scene復帰を確認した。
 
 ## 9. 簡素化の判断
 

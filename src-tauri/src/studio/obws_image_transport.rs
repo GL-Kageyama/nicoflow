@@ -110,8 +110,12 @@ impl ObwsImageTransport {
             .and_then(Value::as_bool)
             != Some(true)
         {
+            let code = response
+                .pointer("/d/requestStatus/code")
+                .and_then(Value::as_u64)
+                .unwrap_or_default();
             return Err(StudioError::Protocol(format!(
-                "OBS rejected {request_type}"
+                "OBS rejected {request_type} ({code})"
             )));
         }
         Ok(response
@@ -805,6 +809,9 @@ impl ObwsImageTransport {
             .await
             .map_err(|error| match error {
                 StudioError::ObsDisconnected => StudioError::ObsDisconnected,
+                StudioError::Protocol(detail) => {
+                    StudioError::VideoProtocol(format!("{request_type}: {detail}"))
+                }
                 _ => StudioError::VideoProtocol(format!("{request_type} failed")),
             })
     }

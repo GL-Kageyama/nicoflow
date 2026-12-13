@@ -67,6 +67,8 @@ const REQUIRED_REQUESTS: &[&str] = &[
 enum InputRole {
     Camera,
     Screen,
+    Window,
+    Game,
     Microphone,
 }
 
@@ -75,6 +77,8 @@ impl InputRole {
         match self {
             Self::Camera => "camera",
             Self::Screen => "screen",
+            Self::Window => "window",
+            Self::Game => "game",
             Self::Microphone => "microphone",
         }
     }
@@ -83,6 +87,7 @@ impl InputRole {
         match self {
             Self::Camera => &["device", "device_id", "video_device_id"],
             Self::Screen => &["display_uuid", "display", "monitor_id", "window"],
+            Self::Window | Self::Game => &["window"],
             Self::Microphone => &["device_id"],
         }
     }
@@ -165,10 +170,10 @@ async fn main() -> Result<()> {
         [mode] if mode == "--after-restart" => verify_after_restart().await,
         [mode] if mode == "--cleanup" => cleanup_saved_spike().await,
         _ => bail!(
-            "usage: run [core|camera|screen|microphone] [--probe-properties] | \
-             --probe camera|screen|microphone | --select-first camera|microphone | \
-             --select-target camera|microphone INDEX | \
-             --source-screenshot camera|screen|microphone | --screenshot | \
+            "usage: run [core|camera|screen|window|game|microphone] [--probe-properties] | \
+             --probe camera|screen|window|game|microphone | --select-first camera|screen|window|game|microphone | \
+             --select-target camera|screen|window|game|microphone INDEX | \
+             --source-screenshot camera|screen|window|game|microphone | --screenshot | \
              --fixture-screenshot | --after-restart | --cleanup"
         ),
     }
@@ -184,8 +189,10 @@ fn parse_role(value: &str) -> Result<InputRole> {
     match value {
         "camera" => Ok(InputRole::Camera),
         "screen" => Ok(InputRole::Screen),
+        "window" => Ok(InputRole::Window),
+        "game" => Ok(InputRole::Game),
         "microphone" => Ok(InputRole::Microphone),
-        _ => bail!("unknown role {value:?}; use camera, screen, or microphone"),
+        _ => bail!("unknown role {value:?}; use camera, screen, window, game, or microphone"),
     }
 }
 
@@ -484,13 +491,20 @@ async fn probe_input_role(
         role.label(),
         std::process::id()
     );
+    let create_settings = match role {
+        InputRole::Game => Some(json!({
+            "capture_mode": "window",
+            "capture_audio": false
+        })),
+        _ => None,
+    };
     let create_result = client
         .inputs()
         .create(Create {
             scene: SceneId::Uuid(base_scene_uuid),
             input: &input_name,
             kind,
-            settings: None::<Value>,
+            settings: create_settings,
             enabled: Some(true),
         })
         .await;
@@ -1210,7 +1224,7 @@ async fn probe_saved_role(role: InputRole) -> Result<()> {
 }
 
 async fn select_saved_target(role: InputRole, candidate_index: usize) -> Result<()> {
-    if matches!(role, InputRole::Screen) {
+    if matches!(role, InputRole::Screen) && cfg!(target_os = "macos") {
         bail!("screen target selection is disabled after the OBS 33.0.3 crash");
     }
 
@@ -1227,9 +1241,16 @@ async fn select_saved_target(role: InputRole, candidate_index: usize) -> Result<
     }
 
     let property = match role {
-        InputRole::Camera => "device",
+        InputRole::Camera => {
+            if cfg!(target_os = "windows") {
+                "video_device_id"
+            } else {
+                "device"
+            }
+        }
         InputRole::Microphone => "device_id",
-        InputRole::Screen => unreachable!(),
+        InputRole::Screen => "monitor_id",
+        InputRole::Window | InputRole::Game => "window",
     };
     let items = client
         .inputs()
@@ -1595,6 +1616,7 @@ fn input_kind_candidates(role: InputRole) -> &'static [&'static str] {
         match role {
             InputRole::Camera => &["macos-avcapture", "av_capture_input"],
             InputRole::Screen => &["screen_capture", "display_capture"],
+            InputRole::Window | InputRole::Game => &[],
             InputRole::Microphone => &["coreaudio_input_capture"],
         }
     }
@@ -1604,6 +1626,8 @@ fn input_kind_candidates(role: InputRole) -> &'static [&'static str] {
         match role {
             InputRole::Camera => &["dshow_input"],
             InputRole::Screen => &["monitor_capture"],
+            InputRole::Window => &["window_capture"],
+            InputRole::Game => &["game_capture"],
             InputRole::Microphone => &["wasapi_input_capture"],
         }
     }

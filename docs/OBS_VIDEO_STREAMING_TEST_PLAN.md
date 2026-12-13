@@ -2,14 +2,15 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Draft 1.8（実装・自動テスト・macOS camera/display/window/音声/OBS再起動/30分配信/UI preview描画Pass、視聴者側同期Blocked、Windows Deferred） |
+| 状態 | Draft 2.0（実装・自動テスト・macOS主要経路Pass、Windows 11 / OBS 33画面・限定公開配信Partial Pass、視聴者側A/V同期Blocked） |
 | 親文書 | [第3版 OBS 動画配信 要件定義](OBS_VIDEO_STREAMING.md) |
 | 詳細設計 | [第3版 OBS 動画配信 詳細設計](OBS_VIDEO_STREAMING_DETAILED_DESIGN.md) |
 | 実装計画 | [第3版 OBS 動画配信 実装計画](OBS_VIDEO_STREAMING_IMPLEMENTATION_PLAN.md) |
 | 既存テスト計画 | [OBS Hidden Studio テスト・受け入れ計画](OBS_HIDDEN_STUDIO_TEST_PLAN.md) |
+| Windows受入 | [Windows 11 実機受け入れ記録](WINDOWS_11_V3_ACCEPTANCE.md) |
 | 対象ブランチ | `codex/obs-video-streaming-v3` |
 | 基準 commit | `9af4cbffe5b2ec31df04b5843d7690a0f04c2ec289e906db818ae95272cd10f1` |
-| 最終更新 | 2026-12-12 |
+| 最終更新 | 2026-12-13 |
 
 ## 1. 目的
 
@@ -31,6 +32,10 @@ Windows / OBS 31は未完了であり、未実行項目をPassとして扱わな
 - `Fail`: 実施して期待結果と異なった。
 - `Blocked`: 必要機材、権限、配信枠、承認がないため実施できなかった。
 - `Not Run`: まだ実施していない。リリース判定では Pass ではない。
+
+Windows 11 / OBS 33.0.3の2026-12-13実機結果は
+[Windows 11 実機受け入れ記録](WINDOWS_11_V3_ACCEPTANCE.md) を正とし、macOSの
+結果を流用しない。
 
 ## 2. 品質目標
 
@@ -763,7 +768,7 @@ scene構成と合成プレビューの基盤は成立したが、macOSでカメ�
 | V3-OBS-RESTART-FINAL-01 | Pass | 配信停止と`streamActive=false`を確認後、所有OBS PID `81874`を終了し、「OBS を表示」でPID `87191`として再起動。約5秒でWebSocket再接続し、base/wrapper/primary/microphone UUIDは再起動前後で一致。再prepare後にwrapper item照合が成功し、非黒previewを確認。配信は自動再開していない |
 | V3-NICOFLOW-OWNED-EXIT-01 | Pass | `Cmd+Q`でNicoFlow PID `67595`を通常終了し、所有OBS PID `67616`も連動終了。SIGTERMでTauri exit eventを経由しない補助操作は別扱いとし、製品の通常終了判定に使わない |
 | V3-NICOFLOW-EXIT-RESTART-FINAL-01 | Pass | 配信停止中に`Cmd+Q`でNicoFlow PID `81851`を通常終了し、所有OBS PID `87191`だけが連動終了。同じ隔離設定で最終候補を再起動するとNicoFlow PID `87622`、所有OBS PID `87634`で接続復旧し、UUID一致、待機中`00:00:00`、再prepare後の非黒previewを確認。配信は自動再開していない |
-| V3-WIN-01 | Deferred | Windows 11固有adapter、OBS 31 / 33、8GB負荷試験は今回の対象外 |
+| V3-WIN-01 | Partial Pass / Incomplete | Windows 11 22631 / OBS 33.0.3でadapter catalog、画面・ウィンドウ、WASAPI mute、prepare、preview、画像、OBS再起動、動画・Studio無効化をPass。限定公開配信は初回18分33秒で実コメント19件・画像差し替え20回を確認。修正版は新規枠で32分00秒、720p / 6 Mbps、`Excellent`、drop 0、独立視聴720p、失敗通知なしの停止、元scene復帰をPass。物理カメラ、ゲーム実映像、実発話/A-V同期、OBS 31、8 GB、正常終了連動はBlocked。詳細は`WINDOWS_11_V3_ACCEPTANCE.md` |
 
 observed failure:
 
@@ -789,6 +794,8 @@ observed failure:
 | V3-FAIL-18 | preview取得失敗後のrollbackも失敗した場合、`apply/composition` journalを消してから`PREPARE_ROLLBACK_FAILED`を返していたため、再起動時の復旧材料を失う可能性があった | rollback成功時だけjournalを消去し、失敗時は両journalを保持して`Uncertain`、開始不可にするよう修正。OBS切断を模したrollback失敗の回帰テストを追加 |
 | V3-FAIL-19 | selection journal reconcileが「adopted=trueかつ設定済み」の両方を要求していたため、設定保存後のadopted記録失敗時に管理sourceを削除し得た | 設定に存在するUUIDはadopted記録に依存せず保持し、両方とも未確定の入力だけをcleanup対象にするよう修正。設定済みUUID保持の回帰テストを追加 |
 | V3-FAIL-20 | target選択の設定書き込み失敗と読み戻し不一致に対する障害注入テストがなく、採用済み扱いや設定残留の可能性を自動検証できていなかった | fake transportへ書き込み失敗と次回書き込み無視を注入可能にし、失敗時はsource未採用、読み戻し不一致時は旧設定復元となる回帰テスト2件を追加 |
+| V3-FAIL-21 | Windows限定公開配信を1080p / 10 Mbpsで開始すると、OBSのdropが0でもYouTube Studioが受信映像不足の警告を出し、配信品質が一時`Poor`になった | OBS出力を`1280x720 / 30fps / 6,000 kbps`へ変更。修正版の新規限定公開枠で32分00秒、`Excellent`、映像不足0、drop 0を確認 |
+| V3-FAIL-22 | Windows配信停止時、OBSの`outputActive=false`反映が4秒を超え、NicoFlowが停止失敗を表示したが、その後にOBSとYouTubeは停止済みになった | 停止確認待機を12秒へ延ばし、遅延停止を再現するfake transport回帰テストを追加。修正版で停止1回、失敗通知なし、5秒以内に待機・00:00:00・元scene復帰を確認 |
 
 この時点では、camera / display / windowのprepare、preview、wrapper reconcile、
 NicoFlow / OBS再起動、管理マイクの実入力とmute、所有OBSの連動終了、
@@ -857,7 +864,14 @@ OBS / NicoFlow再起動、所有OBS連動終了、限定公開30分超、停止�
 無効化はPassした。配信中の画像20回差し替えもPassした。独立した視聴者側でも
 限定公開映像、コメント、画像差し替えを確認したが、実音声波形と録画によるA/V同期、
 権限拒否・対象消失の一部にBlockedまたは未実施があり、第3版全体は
-リリース可能と判定しない。WindowsはDeferredであり、macOSの受入結果とは分離する。
+リリース可能と判定しない。Windows 11 / OBS 33.0.3は画面・ウィンドウ、catalog、
+mute、preview、画像差し替え、OBS再起動、動画無効化、Studio無効化がPassした。
+限定公開配信は初回に18分33秒、独立視聴、コメント19件、音声送信、画像差し替え20回を
+確認し、初回1080p / 10 Mbpsの品質警告、停止確認の4秒超過を検出した。
+停止待機と720p / 6 Mbpsを修正したrelease appの新規配信枠で32分00秒、`Excellent`、
+drop 0、独立視聴720p、失敗通知なしの停止、元scene復帰を再確認した。
+物理カメラ、実ゲーム映像、制御された実音声とA/V同期、OBS 31、8 GB性能、
+正常終了連動はBlockedのPartial Passである。macOSの受入結果とは分離する。
 
 ## 20. 次に行う作業
 

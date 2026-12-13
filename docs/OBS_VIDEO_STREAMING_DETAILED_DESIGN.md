@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 状態 | Draft 1.4（実装反映、macOS camera・画面・ウィンドウのOBS UI確定経路と実映像結果を追記） |
+| 状態 | Draft 1.6（実装反映、macOS主要経路、Windows 11 / OBS 33の画面・限定公開配信・復旧結果を追記） |
 | 親文書 | [第3版 OBS 動画配信 要件定義](OBS_VIDEO_STREAMING.md) |
 | 実装計画 | [第3版 OBS 動画配信 実装計画](OBS_VIDEO_STREAMING_IMPLEMENTATION_PLAN.md) |
 | テスト計画 | [第3版 OBS 動画配信 テスト計画](OBS_VIDEO_STREAMING_TEST_PLAN.md) |
@@ -10,7 +10,7 @@
 | 既存詳細設計 | [OBS Hidden Studio 詳細設計](OBS_HIDDEN_STUDIO_DETAILED_DESIGN.md) |
 | 対象ブランチ | `codex/obs-video-streaming-v3` |
 | 基準 commit | `9af4cbffe5b2ec31df04b5843d7690a0f04c2ec289e906db818ae95272cd10f1` |
-| 最終更新 | 2026-12-12 |
+| 最終更新 | 2026-12-13 |
 
 ## 1. 本書の目的
 
@@ -932,6 +932,11 @@ revision が一致するまで許可しない。
 
 ### 10.4 停止と復帰
 
+`StopStream` 後は、OBSの`outputActive=false`を最大12秒まで再確認する。
+OBSがRTMP接続を閉じる処理は、ウィンドウ最小化中やエンコーダー負荷時に
+4秒を超えることがある。OBS側で停止済みなのにUIへ失敗通知を出さないため、
+遅延したinactive statusも成功として回収する。
+
 停止は次を満たす場合だけ元 scene へ戻す。
 
 - NicoFlow が開始時に元 scene を記録している。
@@ -1236,6 +1241,22 @@ base/wrapper を参照しない。`studio.enabled=false` では既存どおり W
 
 ## 18. Phase 0 で確定する未決事項
 
+Windows 11 / OBS 33.0.3の2026-12-13実測は
+[Windows 11 実機受け入れ記録](WINDOWS_11_V3_ACCEPTANCE.md) を正とする。特に次を
+実装差分として確定した。
+
+- Windows cameraは `enable_audio` を持たないため、Managed sourceのmuteと
+  `GetInputMute` 読み戻しで埋め込み音声を無効化する。
+- `game_capture` は作成時に `capture_mode=window`、`capture_audio=false` を設定し、
+  target `window` を適用する。
+- scene移設はwrapper item作成とtransform読み戻し後に対象base itemを外す。
+  逆順ではOBS 33で最後の入力参照が失われ、`ResourceNotFound` になる場合がある。
+- 移設後はwrapper item一覧を必ず再取得する。
+- rollbackは元scene itemを復元してからwrapper itemと作成wrapper sceneを削除する。
+- 動画有効時の既存コメント同期先はbaseではなくManaged wrapper sceneとする。
+- composition journalが無い再起動後でも、設定名・kind・UUIDでManaged画像と
+  既存コメントを一意に特定してv2構成へ戻す。
+
 2026-12-12のmacOS 27.0.1 / OBS 33.0.3実測で次を確定した。
 
 - scene UUID、input UUID、scene item source UUIDを取得できる。
@@ -1264,14 +1285,20 @@ base/wrapper を参照しない。`studio.enabled=false` では既存どおり W
   obs-websocketを2回クラッシュさせるため、今後も再実行しない。
 - camera / displayの配信中previewは最後の確認済み静止フレームを保持し、
   配信開始後も無地の黒枠へ戻らないことを確認した。
+- Windows 11 / OBS 33.0.3の限定公開配信は初回18分33秒で、独立視聴ページ、
+  実コメント、配信中の画像差し替え20回、音声mute / unmuteと非ゼロ音声bitrateを
+  確認した。1080p / 10 Mbpsの初回設定ではYouTube品質警告が出たため、
+  720p / 6 Mbpsへ変更した修正版を新しい枠で32分00秒再配信し、`Excellent`、
+  drop 0、独立視聴720p、失敗通知なしの停止、元scene復帰を確認した。
+- OBS停止の`outputActive=false`反映が4秒を超えた実測に合わせ、停止確認を
+  12秒まで待ち、遅延停止を回帰テストで固定した。
 
 未解決:
 
 - macOSの画面収録権限拒否、camera / display対象消失時の応答は未注入。
-- Windows `dshow_input`、`monitor_capture`、`window_capture`、`game_capture`、
-  WASAPI inputのtargetと設定差分。
+- Windowsの物理camera実映像、hook可能なgame実映像。
 - group内source、実cycle拒否、OBS 31、OBS 28 / 30のv2回帰。
-- 独立した視聴者側A/V同期、8 GB Windows負荷。
+- 独立した視聴者側の実音声聴取・A/V同期、8 GB Windows負荷。
 
 未決事項が Must 要件を満たせない場合、該当 OS または目的だけを
 `Blocked` とし、v2 機能と他目的を同時に無効化しない。

@@ -82,6 +82,7 @@ struct MockState {
     fail_start: bool,
     fail_stop: bool,
     start_delay: Option<Duration>,
+    stop_delay: Option<Duration>,
     fail_subscribe_once: bool,
     connect_attempts: usize,
     subscribe_attempts: usize,
@@ -139,6 +140,10 @@ impl MockObsTransport {
 
     pub async fn set_start_delay(&self, delay: Duration) {
         self.inner.lock().await.start_delay = Some(delay);
+    }
+
+    pub async fn set_stop_delay(&self, delay: Duration) {
+        self.inner.lock().await.stop_delay = Some(delay);
     }
 
     pub async fn fail_next_subscribe(&self) {
@@ -495,11 +500,18 @@ impl ObsImageTransport for MockObsTransport {
     }
 
     async fn stop_stream(&self) -> Result<(), StudioError> {
-        let mut state = self.inner.lock().await;
-        state.stop_calls = state.stop_calls.saturating_add(1);
-        if state.fail_stop {
-            return Err(StudioError::StreamStopFailed("injected failure".into()));
+        let delay = {
+            let mut state = self.inner.lock().await;
+            state.stop_calls = state.stop_calls.saturating_add(1);
+            if state.fail_stop {
+                return Err(StudioError::StreamStopFailed("injected failure".into()));
+            }
+            state.stop_delay
+        };
+        if let Some(delay) = delay {
+            tokio::time::sleep(delay).await;
         }
+        let mut state = self.inner.lock().await;
         if let Some(stream) = state.stream.as_mut() {
             stream.active = false;
             stream.duration_ms = 0;
