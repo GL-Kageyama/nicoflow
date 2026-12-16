@@ -2,6 +2,9 @@
 
 Windows 11でNicoFlowからOBSを起動し、コメントと配信を確認して安全に終了するまでの
 手順です。2026-12-11〜13のWindows 11 23H2 x64実機検証結果を基にしています。
+配布物は2026-12-17に第3版 OBS 動画配信を含む最新ソースから再ビルドしたものです。
+この再ビルド版はWindows実機で再実行しておらず、本文の実機結果は2026-12-13までに
+Windows実機で確認した記録です。
 
 初めて導入する場合は [導入ガイド](GETTING_STARTED.md)、配信枠の作成を含む全体手順は
 [配信開始ガイド](LIVE_SETUP.md)、OBSの詳細設定は [OBSの設定](OBS.md) も参照してください。
@@ -32,7 +35,10 @@ Windows 10、表示倍率200%、OBS 29 / 32、制御された実発話と視聴�
 
 ## 2. 配布物と起動前確認
 
-1. `NicoFlow_0.1.0_x64.exe` と `SHA256SUMS` を取得します。
+1. `NicoFlow_0.1.0_x64.exe` と `SHA256SUMS` を取得します。ハッシュ値と確認方法は
+   [`dist/README.md`](../dist/README.md) にあります。2026-12-17 再ビルド版の
+   Windows EXE の SHA-256 は
+   `0EF2AA9CE45B0268E8E4E1562F5A081754DD9BE424F33B2EA404A8DBD49D0811` です。
 2. PowerShellでハッシュを確認します。
 
    ```powershell

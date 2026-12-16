@@ -28,9 +28,9 @@
 未署名のため、SmartScreen の警告が表示される場合があります。配布物の内容とハッシュ値を
 確認できない場合は実行しないでください。
 
-2026-12-12版は、OBS検出時に旧ビルドが`tasklist.exe`のコンソールウィンドウを
-表示していた問題を修正したビルドへ差し替えています。旧SHA-256
-`C96F6078...71A0E7`のWindows EXEは使用しないでください。
+2026-12-17版は、macOS / Windows ともに OBS 動画配信 v3 の最新ソースから
+再ビルドした成果物へ差し替えています。2026-12-12版以前の旧SHA-256
+`C96F6078...71A0E7` と `414F26F8...693D90E48` のWindows EXEは使用しないでください。
 
 ## チェックサム
 
@@ -52,7 +52,7 @@ Get-FileHash .\windows\NicoFlow_0.1.0_x64.exe -Algorithm SHA256
 
 - macOS DMG は Tauri 2 の DMG バンドルとして作成しています。
 - Windows EXE は `x86_64-pc-windows-msvc` 向け release ビルドです。
-- 2026-12-12版Windows EXEのSHA-256は
-  `414F26F86BFAC80F0EEBC697226ACA6B1E0FF69EF1ABF2621F9EFA1693D90E48` です。
+- 2026-12-17版のSHA-256は `SHA256SUMS` を参照してください。
+  Windows EXE は `0EF2AA9CE45B0268E8E4E1562F5A081754DD9BE424F33B2EA404A8DBD49D0811` です。
 - 自動更新用の署名鍵と配布署名は設定していません。
 - 本番配布では、各 OS のコード署名と配布手順を別途用意してください。
